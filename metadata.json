@@ -1,0 +1,6 @@
+{
+  "name": "SkyPulse",
+  "description": "Apple Weather-inspired live weather dashboard with dynamic animated skies, 10-day and interactive hourly forecasts, live precipitation radar, multi-city comparison, and customizable widgets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

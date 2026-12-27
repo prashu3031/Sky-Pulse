@@ -1,0 +1,552 @@
+package com.example
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocationCity
+import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ui.theme.LocalSkyPalette
+import com.example.ui.theme.ResolvedThemeStyle
+import com.example.ui.theme.SkyPulseTheme
+import com.example.weather.ui.WeatherViewModel
+import com.example.weather.ui.components.DynamicWeatherBackdrop
+import com.example.weather.ui.haptics.ProvideSkyPulseHaptics
+import com.example.weather.ui.screens.ForecastScreen
+import com.example.weather.ui.screens.HomeScreen
+import com.example.weather.ui.screens.LocationsScreen
+import com.example.weather.ui.screens.MoonDetailScreen
+import com.example.weather.ui.screens.RadarScreen
+import com.example.weather.ui.screens.SettingsScreen
+
+const val ROUTE_MOON_DETAIL = "moon_detail"
+
+enum class SkyPulseDestination(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME("home", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
+    FORECAST("forecast", "Forecast", Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
+    RADAR("radar", "Radar", Icons.Rounded.Radar, Icons.Outlined.Radar),
+    LOCATIONS("locations", "Locations", Icons.Rounded.LocationCity, Icons.Outlined.LocationCity),
+    SETTINGS("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        val initialLocationId = intent?.getStringExtra("extra_location_id")
+        val initialOpenMoon = intent?.getBooleanExtra("extra_open_moon", false) == true
+        setContent {
+            SkyPulseApp(
+                initialLocationId = initialLocationId,
+                initialOpenMoon = initialOpenMoon
+            )
+        }
+    }
+}
+
+@Composable
+fun SkyPulseApp(
+    initialLocationId: String? = null,
+    initialOpenMoon: Boolean = false,
+    viewModel: WeatherViewModel = viewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: SkyPulseDestination.HOME.route
+
+    // If launched by tapping a native home-screen widget, jump directly to its city (and Moon screen for Moon widgets)
+    LaunchedEffect(initialLocationId, initialOpenMoon) {
+        if (!initialLocationId.isNullOrBlank()) {
+            viewModel.selectLocation(initialLocationId)
+        }
+        if (initialOpenMoon) {
+            navController.navigate(ROUTE_MOON_DETAIL) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    // Keep active weather fresh on resume and pause weather animations when app goes to background
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isAppInForeground by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isAppInForeground = true
+                Lifecycle.Event.ON_STOP -> isAppInForeground = false
+                Lifecycle.Event.ON_RESUME -> {
+                    isAppInForeground = true
+                    viewModel.onAppResumed()
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            viewModel.detectCurrentLocation(silent = false)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.runLiveNotificationCheck()
+    }
+
+    val requestDetectLocation: () -> Unit = {
+        locationPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            )
+        )
+    }
+
+    val requestNotifications: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val navigateTo: (SkyPulseDestination) -> Unit = { dest ->
+        if (dest == SkyPulseDestination.HOME) {
+            if (currentRoute != SkyPulseDestination.HOME.route) {
+                val popped = navController.popBackStack(SkyPulseDestination.HOME.route, inclusive = false)
+                if (!popped) {
+                    navController.navigate(SkyPulseDestination.HOME.route) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            inclusive = false
+                            saveState = false
+                        }
+                        launchSingleTop = true
+                        restoreState = false
+                    }
+                }
+            }
+        } else {
+            val shouldSaveState = currentRoute != ROUTE_MOON_DETAIL
+            navController.navigate(dest.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = shouldSaveState
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
+    SkyPulseTheme(
+        themeMode = uiState.preferences.themeMode,
+        skyMood = uiState.activeSkyMood,
+        temperatureC = uiState.activeWeather?.current?.temperatureC
+    ) {
+        ProvideSkyPulseHaptics(enabled = uiState.preferences.hapticFeedbackEnabled) {
+        val palette = LocalSkyPalette.current
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.context as? ComponentActivity)?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = palette.isLightSurface
+            insetsController.isAppearanceLightNavigationBars = palette.isLightSurface
+        }
+
+        val isDetailOrDataRoute = currentRoute != SkyPulseDestination.HOME.route
+        Box(modifier = Modifier.fillMaxSize()) {
+            DynamicWeatherBackdrop(
+                skyMood = uiState.activeSkyMood,
+                temperatureC = uiState.activeWeather?.current?.temperatureC,
+                weatherCode = uiState.activeWeather?.current?.weatherCode,
+                precipitationMm = uiState.activeWeather?.current?.precipitationMm,
+                animationsActive = isAppInForeground && uiState.preferences.animatedWeatherEnabled,
+                subtleMode = isDetailOrDataRoute,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavigationRail = maxWidth >= 720.dp
+
+                if (useNavigationRail) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        SkyPulseNavigationRail(
+                            currentRoute = currentRoute,
+                            onSelect = navigateTo
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        ) {
+                            SkyPulseNavHost(
+                                navController = navController,
+                                viewModel = viewModel,
+                                uiState = uiState,
+                                onRequestLocation = requestDetectLocation,
+                                onRequestNotifications = requestNotifications,
+                                onNavigate = navigateTo
+                            )
+                        }
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                        ) {
+                            SkyPulseNavHost(
+                                navController = navController,
+                                viewModel = viewModel,
+                                uiState = uiState,
+                                onRequestLocation = requestDetectLocation,
+                                onRequestNotifications = requestNotifications,
+                                onNavigate = navigateTo
+                            )
+                        }
+                        SkyPulseBottomBar(
+                            currentRoute = currentRoute,
+                            onSelect = navigateTo
+                        )
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun SkyPulseNavHost(
+    navController: androidx.navigation.NavHostController,
+    viewModel: WeatherViewModel,
+    uiState: com.example.weather.ui.WeatherUiState,
+    onRequestLocation: () -> Unit,
+    onRequestNotifications: () -> Unit,
+    onNavigate: (SkyPulseDestination) -> Unit
+) {
+    NavHost(
+        navController = navController,
+        startDestination = SkyPulseDestination.HOME.route,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        composable(SkyPulseDestination.HOME.route) {
+            HomeScreen(
+                uiState = uiState,
+                onRefresh = viewModel::refreshActiveWeather,
+                onDetectLocation = onRequestLocation,
+                onSetTempUnit = viewModel::setTempUnit,
+                onNavigateToForecast = { onNavigate(SkyPulseDestination.FORECAST) },
+                onNavigateToRadar = { onNavigate(SkyPulseDestination.RADAR) },
+                onNavigateToLocations = { onNavigate(SkyPulseDestination.LOCATIONS) },
+                onOpenMoonDetail = {
+                    navController.navigate(ROUTE_MOON_DETAIL) {
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+        composable(ROUTE_MOON_DETAIL) {
+            MoonDetailScreen(
+                uiState = uiState,
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(SkyPulseDestination.FORECAST.route) {
+            ForecastScreen(
+                uiState = uiState,
+                onRefresh = viewModel::refreshActiveWeather
+            )
+        }
+        composable(SkyPulseDestination.RADAR.route) {
+            RadarScreen(
+                uiState = uiState,
+                onSelectLayer = viewModel::selectRadarLayer,
+                onTogglePlay = viewModel::toggleRadarPlayback,
+                onFrameIndexChange = viewModel::setRadarFrameIndex,
+                onReloadRadar = viewModel::loadRadarTimeline
+            )
+        }
+        composable(SkyPulseDestination.LOCATIONS.route) {
+            LocationsScreen(
+                uiState = uiState,
+                onSearchQueryChange = viewModel::onSearchQueryChange,
+                onAddCity = { city ->
+                    viewModel.addAndSelectCity(city)
+                    onNavigate(SkyPulseDestination.HOME)
+                },
+                onSelectCity = { id ->
+                    viewModel.selectLocation(id)
+                    onNavigate(SkyPulseDestination.HOME)
+                },
+                onRemoveCity = viewModel::removeSavedCity,
+                onDetectLocation = onRequestLocation
+            )
+        }
+        composable(SkyPulseDestination.SETTINGS.route) {
+            SettingsScreen(
+                uiState = uiState,
+                onSetTempUnit = viewModel::setTempUnit,
+                onSetWindUnit = viewModel::setWindUnit,
+                onSetUse24Hour = viewModel::setUse24HourTime,
+                onSetThemeMode = viewModel::setThemeMode,
+                onSetAutoDetectLocation = viewModel::setAutoDetectLocation,
+                onSetDefaultLocation = viewModel::setDefaultLocation,
+                onSetRefreshInterval = viewModel::setRefreshInterval,
+                onSetHapticFeedbackEnabled = viewModel::setHapticFeedbackEnabled,
+                onSetAnimatedWeatherEnabled = viewModel::setAnimatedWeatherEnabled,
+                onUpdateNotifications = viewModel::updateNotifications,
+                onUpdateWidgetPreferences = viewModel::updateWidgetPreferences,
+                onPinNativeWidget = viewModel::pinNativeWidget,
+                onSyncWidgetsNow = viewModel::syncWidgetsNow,
+                onNavigateToLocations = { onNavigate(SkyPulseDestination.LOCATIONS) },
+                onRequestNotificationPermission = onRequestNotifications,
+                onTestLiveNotificationCheck = viewModel::runLiveNotificationCheck,
+                onClearCache = viewModel::clearWeatherCache
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkyPulseBottomBar(
+    currentRoute: String,
+    onSelect: (SkyPulseDestination) -> Unit
+) {
+    val palette = LocalSkyPalette.current
+    val isGlass = palette.style == ResolvedThemeStyle.LIQUID_GLASS
+
+    if (isGlass) {
+        // Floating Apple Liquid Glass Pill Dock
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            val pillShape = RoundedCornerShape(28.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(12.dp, pillShape, ambientColor = Color(0x44000000), spotColor = Color(0x44000000))
+                    .clip(pillShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0x52FFFFFF), palette.navBarBg, Color(0x66091729))
+                        )
+                    )
+                    .border(
+                        width = 1.1.dp,
+                        brush = Brush.linearGradient(listOf(palette.navBarBorder, Color(0x22FFFFFF), palette.navBarBorder)),
+                        shape = pillShape
+                    )
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomBarItems(currentRoute, onSelect)
+            }
+        }
+    } else {
+        // Crisp Light or Sleek Dark Dock
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.navBarBg)
+                .border(width = 0.6.dp, color = palette.navBarBorder)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomBarItems(currentRoute, onSelect)
+            }
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.BottomBarItems(
+    currentRoute: String,
+    onSelect: (SkyPulseDestination) -> Unit
+) {
+    val palette = LocalSkyPalette.current
+    SkyPulseDestination.entries.forEach { dest ->
+        val selected = currentRoute == dest.route
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (selected) palette.navActivePill else Color.Transparent)
+                .clickable { onSelect(dest) }
+                .padding(vertical = 6.dp, horizontal = 2.dp)
+                .testTag("nav_${dest.route}"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                contentDescription = dest.label,
+                tint = if (selected) palette.navActiveContent else palette.navInactiveContent,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = dest.label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) palette.navActiveContent else palette.navInactiveContent,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkyPulseNavigationRail(
+    currentRoute: String,
+    onSelect: (SkyPulseDestination) -> Unit
+) {
+    val palette = LocalSkyPalette.current
+    NavigationRail(
+        modifier = Modifier
+            .fillMaxHeight()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .width(88.dp),
+        containerColor = palette.navBarBg,
+        contentColor = palette.navActiveContent
+    ) {
+        Spacer(Modifier.height(12.dp))
+        SkyPulseDestination.entries.forEach { dest ->
+            val selected = currentRoute == dest.route
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onSelect(dest) },
+                icon = {
+                    Icon(
+                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                        contentDescription = dest.label
+                    )
+                },
+                label = {
+                    Text(
+                        text = dest.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = palette.navActiveContent,
+                    selectedTextColor = palette.navActiveContent,
+                    indicatorColor = palette.navActivePill,
+                    unselectedIconColor = palette.navInactiveContent,
+                    unselectedTextColor = palette.navInactiveContent
+                ),
+                modifier = Modifier.testTag("rail_${dest.route}")
+            )
+        }
+    }
+}

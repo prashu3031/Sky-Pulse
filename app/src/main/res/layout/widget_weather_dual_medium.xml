@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_bg_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_bg_oneui_oval" />
+
+    <LinearLayout
+        android:id="@+id/widget_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="18dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="14dp">
+
+        <!-- Top Dual °F & °C Hero Header -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_city"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text="SkyPulse"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_temp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-light"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:text="--°F"
+                        android:textColor="#FFFFFF"
+                        android:textSize="28sp" />
+
+                    <TextView
+                        android:id="@+id/widget_temp_alt"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/widget_inner_pill"
+                        android:maxLines="1"
+                        android:paddingStart="9dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="9dp"
+                        android:paddingBottom="2dp"
+                        android:singleLine="true"
+                        android:text="--°C"
+                        android:textColor="#E8F4FF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/widget_icon"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:contentDescription="@string/app_name"
+                    android:src="@drawable/ic_w_sunny" />
+
+                <TextView
+                    android:id="@+id/widget_condition"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text="Live Weather"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_hl"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text="H:--°/--° L:--°/--°"
+                    android:textColor="#DCEEFF"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Next 5 Hours Strip Showing Both °F and °C Cleanly Aligned -->
+        <LinearLayout
+            android:id="@+id/widget_hourly_container"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_inner_pill"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="4dp">
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+                <TextView android:id="@+id/hour_time_0" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="Now" android:textColor="#DCEEFF" android:textSize="9sp" />
+                <ImageView android:id="@+id/hour_icon_0" android:layout_width="16dp" android:layout_height="16dp" android:layout_marginTop="2dp" android:layout_marginBottom="1dp" android:contentDescription="@string/app_name" android:src="@drawable/ic_w_sunny" />
+                <TextView android:id="@+id/hour_temp_0" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°F" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+                <TextView android:id="@+id/hour_temp_alt_0" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°C" android:textColor="#C8E4FF" android:textSize="9sp" />
+            </LinearLayout>
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+                <TextView android:id="@+id/hour_time_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="+1h" android:textColor="#DCEEFF" android:textSize="9sp" />
+                <ImageView android:id="@+id/hour_icon_1" android:layout_width="16dp" android:layout_height="16dp" android:layout_marginTop="2dp" android:layout_marginBottom="1dp" android:contentDescription="@string/app_name" android:src="@drawable/ic_w_sunny" />
+                <TextView android:id="@+id/hour_temp_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°F" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+                <TextView android:id="@+id/hour_temp_alt_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°C" android:textColor="#C8E4FF" android:textSize="9sp" />
+            </LinearLayout>
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+                <TextView android:id="@+id/hour_time_2" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="+2h" android:textColor="#DCEEFF" android:textSize="9sp" />
+                <ImageView android:id="@+id/hour_icon_2" android:layout_width="16dp" android:layout_height="16dp" android:layout_marginTop="2dp" android:layout_marginBottom="1dp" android:contentDescription="@string/app_name" android:src="@drawable/ic_w_sunny" />
+                <TextView android:id="@+id/hour_temp_2" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°F" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+                <TextView android:id="@+id/hour_temp_alt_2" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°C" android:textColor="#C8E4FF" android:textSize="9sp" />
+            </LinearLayout>
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+                <TextView android:id="@+id/hour_time_3" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="+3h" android:textColor="#DCEEFF" android:textSize="9sp" />
+                <ImageView android:id="@+id/hour_icon_3" android:layout_width="16dp" android:layout_height="16dp" android:layout_marginTop="2dp" android:layout_marginBottom="1dp" android:contentDescription="@string/app_name" android:src="@drawable/ic_w_sunny" />
+                <TextView android:id="@+id/hour_temp_3" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°F" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+                <TextView android:id="@+id/hour_temp_alt_3" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°C" android:textColor="#C8E4FF" android:textSize="9sp" />
+            </LinearLayout>
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+                <TextView android:id="@+id/hour_time_4" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="+4h" android:textColor="#DCEEFF" android:textSize="9sp" />
+                <ImageView android:id="@+id/hour_icon_4" android:layout_width="16dp" android:layout_height="16dp" android:layout_marginTop="2dp" android:layout_marginBottom="1dp" android:contentDescription="@string/app_name" android:src="@drawable/ic_w_sunny" />
+                <TextView android:id="@+id/hour_temp_4" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°F" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold" />
+                <TextView android:id="@+id/hour_temp_alt_4" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:singleLine="true" android:text="--°C" android:textColor="#C8E4FF" android:textSize="9sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
