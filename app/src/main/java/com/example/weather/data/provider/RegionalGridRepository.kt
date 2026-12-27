@@ -113,7 +113,8 @@ object RegionalGridRepository {
                     cloudCoverPct = (dto?.cloudCover ?: 0).coerceIn(0, 100),
                     windSpeedKmh = (dto?.windSpeed10m ?: 0.0).coerceAtLeast(0.0),
                     windDirectionDeg = ((dto?.windDirection10m ?: 0) % 360 + 360) % 360,
-                    pressureHpa = dto?.pressureMsl ?: 1013.0
+                    pressureHpa = dto?.pressureMsl ?: 1013.0,
+                    windGustsKmh = dto?.windGusts10m?.coerceAtLeast(0.0)
                 )
             }
             val grid = RegionalWeatherGrid(

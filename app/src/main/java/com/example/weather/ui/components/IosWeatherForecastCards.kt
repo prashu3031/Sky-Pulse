@@ -206,7 +206,7 @@ private fun ForecastModeSegmentedToggle(
             val itemShape = RoundedCornerShape(50)
             Box(
                 modifier = Modifier
-                    .size(width = 34.dp, height = 28.dp)
+                    .size(width = 38.dp, height = 32.dp)
                     .clip(itemShape)
                     .background(if (active) palette.chipActiveBg else Color.Transparent)
                     .clickable {
@@ -219,8 +219,8 @@ private fun ForecastModeSegmentedToggle(
                 Icon(
                     imageVector = mode.icon,
                     contentDescription = mode.contentDescription,
-                    tint = if (active) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.72f),
-                    modifier = Modifier.size(16.dp)
+                    tint = if (active) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.78f),
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
@@ -340,7 +340,8 @@ private fun HourlyConditionsStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(scrollState),
+            .horizontalScroll(scrollState)
+            .padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         slots.forEach { slot ->

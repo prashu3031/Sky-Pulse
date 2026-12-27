@@ -198,8 +198,8 @@ object LunarSphereRenderer {
         // Compute 3D sphere normals perturbed by multi-scale 3x3 Sobel luminance gradients from
         // the real NASA Moon photograph so craters and lunar mountain ranges cast crisp relief shadows
         // along the moving terminator!
-        val fineBump = if (size >= 240) 0.44f else if (size >= 140) 0.36f else 0.24f
-        val macroBump = if (size >= 240) 0.28f else 0.16f
+        val fineBump = if (size >= 240) 0.50f else if (size >= 140) 0.40f else 0.26f
+        val macroBump = if (size >= 240) 0.34f else 0.20f
         for (py in 0 until size) {
             val y = (py + 0.5f - half) / radiusPx
             val ym1 = (py - 1).coerceAtLeast(0)
@@ -319,28 +319,28 @@ object LunarSphereRenderer {
                 val detailDot = nx * sunX + ny * sunY + nz * sunZ
 
                 // Smooth physical terminator penumbra
-                val penumbra = ((macroDot + 0.046f) / 0.142f).coerceIn(0f, 1f)
+                val penumbra = ((macroDot + 0.044f) / 0.136f).coerceIn(0f, 1f)
                 val smoothTerminator = penumbra * penumbra * (3f - 2f * penumbra)
 
                 // Grazing crater & mountain relief intensifies right along the lunar terminator
-                val terminatorBand = (1f - abs(macroDot) * 1.95f).coerceIn(0f, 1f)
-                val relief = ((detailDot - macroDot) * (1.02f + terminatorBand * 1.95f)).coerceIn(-0.48f, 0.62f)
+                val terminatorBand = (1f - abs(macroDot) * 1.90f).coerceIn(0f, 1f)
+                val relief = ((detailDot - macroDot) * (1.14f + terminatorBand * 2.15f)).coerceIn(-0.54f, 0.68f)
 
                 // Lommel-Seeliger dusty regolith reflectance: keeps lit disc luminous right up to the bright limb
                 val clampedMacro = macroDot.coerceAtLeast(0f)
                 val lommel = if (clampedMacro > 0f) {
-                    (clampedMacro / (clampedMacro + sz * 0.44f + 0.14f)) * 1.48f
+                    (clampedMacro / (clampedMacro + sz * 0.42f + 0.14f)) * 1.50f
                 } else 0f
-                val diffuse = (clampedMacro * 0.24f + lommel * 0.76f + relief * 0.52f).coerceAtLeast(0f)
+                val diffuse = (clampedMacro * 0.22f + lommel * 0.78f + relief * 0.56f).coerceAtLeast(0f)
                 val litRadiance = diffuse * smoothTerminator
 
                 // Spherical limb darkening + whisper-soft lit limb edge sheen for true 3D volume
-                val limb = 0.78f + 0.22f * sz.pow(0.34f)
-                val litRimSheen = (1f - sz).pow(3.0f) * smoothTerminator * 0.11f
+                val limb = 0.76f + 0.24f * sz.pow(0.32f)
+                val litRimSheen = (1f - sz).pow(2.9f) * smoothTerminator * 0.13f
 
                 // Realistic cool-silver Earthshine on the unilluminated hemisphere so lunar maria &
                 // craters remain subtly visible in shadow rather than collapsing to flat black
-                val earthshine = earthshineStrength * (1f - smoothTerminator * 0.85f) * (0.68f + 0.32f * sz)
+                val earthshine = earthshineStrength * (1f - smoothTerminator * 0.86f) * (0.66f + 0.34f * sz)
 
                 val aR = surface.albedoR[idx]
                 val aG = surface.albedoG[idx]

@@ -1,7 +1,13 @@
 package com.example.weather.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -68,6 +78,8 @@ import com.example.weather.model.RadarLayer
 import com.example.weather.model.RadarTimeline
 import com.example.weather.model.RegionalWeatherGrid
 import com.example.weather.model.TempUnit
+import com.example.weather.model.WeatherBundle
+import com.example.weather.model.WeatherFormatter
 import com.example.weather.model.WindUnit
 import com.example.weather.ui.haptics.LocalSkyPulseHaptics
 import kotlinx.coroutines.delay
@@ -222,17 +234,17 @@ fun InteractiveRadarMap(
     radarTimeline: RadarTimeline?,
     selectedLayer: RadarLayer,
     frameIndex: Int,
-    isPlaying: Boolean,
     isLoading: Boolean,
     use24Hour: Boolean,
     locationTimeZone: TimeZone = TimeZone.getDefault(),
     radarError: String? = null,
-    onTogglePlay: () -> Unit,
     onFrameIndexChange: (Int) -> Unit,
     tempUnit: TempUnit = TempUnit.FAHRENHEIT,
     windUnit: WindUnit = WindUnit.MPH,
     mapHeight: Dp = 320.dp,
     compactControls: Boolean = false,
+    activeWeather: WeatherBundle? = null,
+    savedLocationsWeather: Map<String, WeatherBundle> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSkyPalette.current
@@ -291,6 +303,53 @@ fun InteractiveRadarMap(
     var regionalGrid by remember { mutableStateOf<RegionalWeatherGrid?>(null) }
     var isGridLoading by remember { mutableStateOf(false) }
     var gridError by remember { mutableStateOf<String?>(null) }
+    var inspectedPoint by remember { mutableStateOf<InspectedMapPoint?>(null) }
+    var isWindAnimating by remember { mutableStateOf(true) }
+    var selectedWindDetail by remember { mutableStateOf<WindLocationDetail?>(null) }
+    var windFetchRequest by remember { mutableStateOf<WindLocationDetail?>(null) }
+
+    LaunchedEffect(selectedLayer) {
+        if (selectedLayer == RadarLayer.PRECIPITATION) {
+            inspectedPoint = null
+        }
+        if (selectedLayer != RadarLayer.WIND) {
+            selectedWindDetail = null
+            windFetchRequest = null
+        }
+    }
+
+    LaunchedEffect(windFetchRequest) {
+        val req = windFetchRequest ?: return@LaunchedEffect
+        if (!req.isLoadingDetails) return@LaunchedEffect
+        WindPointRepository.fetchPointWind(
+            locationName = req.locationName,
+            lat = req.latitude,
+            lon = req.longitude,
+            fallbackSpeedKmh = req.currentSpeedKmh,
+            fallbackDirectionDeg = req.currentDirectionDeg,
+            fallbackGustsKmh = req.currentGustsKmh
+        ).fold(
+            onSuccess = { loaded ->
+                val cur = selectedWindDetail
+                if (cur != null && cur.locationName == req.locationName &&
+                    cur.latitude == req.latitude && cur.longitude == req.longitude
+                ) {
+                    selectedWindDetail = loaded
+                }
+            },
+            onFailure = {
+                val cur = selectedWindDetail
+                if (cur != null && cur.locationName == req.locationName &&
+                    cur.latitude == req.latitude && cur.longitude == req.longitude
+                ) {
+                    selectedWindDetail = cur.copy(
+                        isLoadingDetails = false,
+                        detailError = "Detailed gusts & hourly forecast are unavailable offline. Showing interpolated wind speed and direction."
+                    )
+                }
+            }
+        )
+    }
 
     val gridBadgeText = when {
         regionalGrid == null -> if (isGridLoading) "LOADING" else "OFFLINE"
@@ -434,7 +493,19 @@ fun InteractiveRadarMap(
             val pinScreenX = (viewWidthPx / 2.0 + deltaNormX * worldSizePx).toFloat()
             val pinScreenY = (viewHeightPx / 2.0 + (pinNormY - centerNormY) * worldSizePx).toFloat()
 
-            // Continuous pan & pinch-zoom surface (pointerInput never restarts mid-drag)
+            val latestCenterLon by rememberUpdatedState(centerLon)
+            val latestCenterLat by rememberUpdatedState(centerLat)
+            val latestZoom by rememberUpdatedState(zoomFloat)
+            val latestSelectedLayer by rememberUpdatedState(selectedLayer)
+            val latestGrid by rememberUpdatedState(regionalGrid)
+            val latestActiveWeather by rememberUpdatedState(activeWeather)
+            val latestSavedWeather by rememberUpdatedState(savedLocationsWeather)
+            val latestCityName by rememberUpdatedState(cityName)
+            val latestActiveLat by rememberUpdatedState(latitude)
+            val latestActiveLon by rememberUpdatedState(longitude)
+            val cityHitRadiusPx = with(density) { 30.dp.toPx() }
+
+            // Continuous pan & pinch-zoom + tap-to-inspect surface
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -471,6 +542,109 @@ fun InteractiveRadarMap(
                             zoomFloat = nextZoom
                             centerLon = mercatorXToLon(nextNormX)
                             centerLat = mercatorYToLat(nextNormY).coerceIn(MIN_MERCATOR_LAT, MAX_MERCATOR_LAT)
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            val grid = latestGrid
+                            if (latestSelectedLayer == RadarLayer.PRECIPITATION || grid == null) return@detectTapGestures
+                            val w = latestWidth
+                            val h = latestHeight
+                            if (w <= 0.0 || h <= 0.0) return@detectTapGestures
+                            val curWorld = latestBaseTilePx * 2.0.pow(latestZoom.toDouble())
+                            val cNormX = lonToMercatorX(latestCenterLon)
+                            val cNormY = latToMercatorY(latestCenterLat)
+
+                            if (latestSelectedLayer == RadarLayer.WIND) {
+                                val tappedCity = findTappedMapCity(
+                                    tapX = offset.x,
+                                    tapY = offset.y,
+                                    centerNormX = cNormX,
+                                    centerNormY = cNormY,
+                                    viewWidthPx = w,
+                                    viewHeightPx = h,
+                                    worldSizePx = curWorld,
+                                    activeCityName = latestCityName,
+                                    activeLat = latestActiveLat,
+                                    activeLon = latestActiveLon,
+                                    lonToMercatorX = ::lonToMercatorX,
+                                    latToMercatorY = ::latToMercatorY,
+                                    maxDistPx = cityHitRadiusPx
+                                )
+
+                                val targetLat: Double
+                                val targetLon: Double
+                                val targetName: String
+                                if (tappedCity != null) {
+                                    targetLat = tappedCity.latitude
+                                    targetLon = tappedCity.longitude
+                                    targetName = tappedCity.name
+                                } else {
+                                    val nx = cNormX + (offset.x.toDouble() - w / 2.0) / curWorld
+                                    val ny = (cNormY + (offset.y.toDouble() - h / 2.0) / curWorld)
+                                        .coerceIn(0.02, 0.98)
+                                    targetLat = mercatorYToLat(ny)
+                                    targetLon = mercatorXToLon(nx)
+                                    targetName = "Selected Location"
+                                }
+
+                                inspectedPoint = null
+                                haptics.confirm()
+
+                                // Reuse real full weather bundle when tapping active city or a saved location
+                                val activeBundle = latestActiveWeather
+                                if (tappedCity?.isActive == true && activeBundle != null) {
+                                    selectedWindDetail = WindPointRepository.fromWeatherBundle(activeBundle, isActiveCity = true)
+                                    windFetchRequest = null
+                                    return@detectTapGestures
+                                }
+
+                                val matchedSaved = latestSavedWeather.values.firstOrNull { b ->
+                                    kotlin.math.abs(b.location.latitude - targetLat) < 0.25 &&
+                                        kotlin.math.abs(b.location.longitude - targetLon) < 0.25
+                                }
+                                if (matchedSaved != null) {
+                                    selectedWindDetail = WindPointRepository.fromWeatherBundle(
+                                        matchedSaved,
+                                        isActiveCity = matchedSaved.location.name.equals(latestCityName, ignoreCase = true)
+                                    )
+                                    windFetchRequest = null
+                                    return@detectTapGestures
+                                }
+
+                                // Immediate real interpolated grid wind while fetching real Open-Meteo point gusts & hourly forecast
+                                val sample = sampleRegionalPointAt(grid, targetLat, targetLon, ::latToMercatorY)
+                                val initial = WindLocationDetail(
+                                    locationName = targetName,
+                                    latitude = targetLat,
+                                    longitude = targetLon,
+                                    isActiveCity = false,
+                                    currentSpeedKmh = sample.windSpeedKmh,
+                                    currentDirectionDeg = sample.windDirectionDeg,
+                                    currentGustsKmh = sample.windGustsKmh,
+                                    expectedMaxSpeedKmh = null,
+                                    hourlyForecast = emptyList(),
+                                    isObserved = false,
+                                    sourceLabel = "Loading wind details…",
+                                    isLoadingDetails = true
+                                )
+                                selectedWindDetail = initial
+                                windFetchRequest = initial
+                                return@detectTapGestures
+                            }
+
+                            val nx = cNormX + (offset.x.toDouble() - w / 2.0) / curWorld
+                            val ny = (cNormY + (offset.y.toDouble() - h / 2.0) / curWorld)
+                                .coerceIn(0.02, 0.98)
+                            val tapLat = mercatorYToLat(ny)
+                            val tapLon = mercatorXToLon(nx)
+                            inspectedPoint = sampleRegionalPointAt(
+                                grid = grid,
+                                lat = tapLat,
+                                lon = tapLon,
+                                latToMercatorY = ::latToMercatorY
+                            )
+                            haptics.tick()
                         }
                     }
             ) {
@@ -548,38 +722,56 @@ fun InteractiveRadarMap(
                         viewHeightPx = viewHeightPx,
                         worldSizePx = worldSizePx,
                         lonToMercatorX = ::lonToMercatorX,
-                        latToMercatorY = ::latToMercatorY
+                        latToMercatorY = ::latToMercatorY,
+                        animateWindParticles = isWindAnimating
                     )
                 }
 
-                // 4. Current location pin projected cleanly onto the exact lat/lon coordinate (Precipitation tab only; other layers render active city marker)
-                if (selectedLayer == RadarLayer.PRECIPITATION) {
+                // 4. Current location pin (Precipitation tab) + tapped inspect marker (Temp / Cloud / Wind)
+                val activeInspected = inspectedPoint
+                if (selectedLayer == RadarLayer.PRECIPITATION || activeInspected != null) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        if (pinScreenX in -32f..(size.width + 32f) && pinScreenY in -32f..(size.height + 32f)) {
+                        if (selectedLayer == RadarLayer.PRECIPITATION &&
+                            pinScreenX in -32f..(size.width + 32f) && pinScreenY in -32f..(size.height + 32f)
+                        ) {
                             val pos = Offset(pinScreenX, pinScreenY)
                             drawCircle(color = Color(0x442D8CFF), radius = 22f, center = pos)
                             drawCircle(color = Color.White, radius = 9f, center = pos)
                             drawCircle(color = Color(0xFF2D8CFF), radius = 6f, center = pos)
                         }
+                        if (activeInspected != null && selectedLayer != RadarLayer.PRECIPITATION) {
+                            var dx = lonToMercatorX(activeInspected.longitude) - centerNormX
+                            if (dx > 0.5) dx -= 1.0
+                            if (dx < -0.5) dx += 1.0
+                            val ix = (viewWidthPx / 2.0 + dx * worldSizePx).toFloat()
+                            val iy = (viewHeightPx / 2.0 + (latToMercatorY(activeInspected.latitude) - centerNormY) * worldSizePx).toFloat()
+                            if (ix in -20f..(size.width + 20f) && iy in -20f..(size.height + 20f)) {
+                                val pos = Offset(ix, iy)
+                                drawCircle(color = Color(0x5538BDF8), radius = 16f, center = pos)
+                                drawCircle(color = Color.White, radius = 7f, center = pos)
+                                drawCircle(color = Color(0xFF0EA5E9), radius = 4.2f, center = pos)
+                            }
+                        }
                     }
                 }
             }
 
-            // Top-left live timestamp & city badge
+            // Top-left live timestamp & city badge (frosted capsule matching Home top bar)
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp)
                     .padding(end = 60.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xB80A1424))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .clip(CircleShape)
+                    .background(Color(0x780B1E36))
+                    .border(0.9.dp, Color(0x52FFFFFF), CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     Modifier
-                        .size(8.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(activeBadgeColor)
                 )
@@ -589,20 +781,21 @@ fun InteractiveRadarMap(
                     } else {
                         gridTimeLabel
                     },
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Right-side Zoom & Recenter controls
+            // Right-side Zoom & Recenter capsule matching Home glass controls
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xB80A1424)),
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0x780B1E36))
+                    .border(0.9.dp, Color(0x52FFFFFF), RoundedCornerShape(24.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 IconButton(
@@ -612,8 +805,14 @@ fun InteractiveRadarMap(
                     },
                     modifier = Modifier.testTag("radar_zoom_in")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Zoom in radar", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Add, contentDescription = "Zoom in radar", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
+                Box(
+                    modifier = Modifier
+                        .width(26.dp)
+                        .height(0.8.dp)
+                        .background(Color(0x33FFFFFF))
+                )
                 IconButton(
                     onClick = {
                         haptics.tick()
@@ -629,8 +828,14 @@ fun InteractiveRadarMap(
                     },
                     modifier = Modifier.testTag("radar_zoom_out")
                 ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "Zoom out radar", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Remove, contentDescription = "Zoom out radar", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
+                Box(
+                    modifier = Modifier
+                        .width(26.dp)
+                        .height(0.8.dp)
+                        .background(Color(0x33FFFFFF))
+                )
                 IconButton(
                     onClick = {
                         haptics.confirm()
@@ -640,28 +845,135 @@ fun InteractiveRadarMap(
                     },
                     modifier = Modifier.testTag("radar_recenter")
                 ) {
-                    Icon(Icons.Rounded.MyLocation, contentDescription = "Recenter map", tint = Color(0xFF7CC4FF), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.MyLocation, contentDescription = "Recenter map", tint = Color.White, modifier = Modifier.size(19.dp))
                 }
             }
 
-            // Bottom-right OpenStreetMap & RainViewer attribution badge
-            Box(
+            // Bottom-left contextual overlays: Tap-to-inspect tooltip, Back to City pill, or Clear-sky hint
+            val isCityOffscreen = viewWidthPx > 0.0 && viewHeightPx > 0.0 &&
+                (pinScreenX !in 0f..viewWidthPx.toFloat() || pinScreenY !in 0f..viewHeightPx.toFloat())
+            val isCloudClearView = remember(regionalGrid, selectedLayer, qLat, qLon, qZoom, currentWeather?.cloudCoverPct) {
+                val g = regionalGrid
+                if (selectedLayer == RadarLayer.CLOUDS && g != null) {
+                    isViewportClearOfClouds(
+                        grid = g,
+                        minLat = viewMinLat,
+                        maxLat = viewMaxLat,
+                        minLon = viewMinLon,
+                        maxLon = viewMaxLon,
+                        activeCloudPct = if (!isCityOffscreen) currentWeather?.cloudCoverPct else null,
+                        latToMercatorY = ::latToMercatorY
+                    )
+                } else {
+                    false
+                }
+            }
+
+            Column(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x990A1424))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .align(Alignment.BottomStart)
+                    .padding(start = 8.dp, bottom = 34.dp, end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = if (selectedLayer == RadarLayer.PRECIPITATION) {
-                        "© OpenStreetMap • RainViewer"
-                    } else {
-                        "© OpenStreetMap • Open-Meteo"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.78f)
-                )
+                AnimatedVisibility(
+                    visible = inspectedPoint != null && selectedLayer != RadarLayer.PRECIPITATION,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    val pt = inspectedPoint
+                    if (pt != null) {
+                        val tempStr = WeatherFormatter.formatTemp(pt.temperatureC, tempUnit)
+                        val windStr = "${WeatherFormatter.formatWind(pt.windSpeedKmh, windUnit)} ${WeatherFormatter.compassDirection(pt.windDirectionDeg)}"
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xDC0A1424))
+                                .clickable { inspectedPoint = null }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("radar_inspect_tooltip"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "$tempStr • ${pt.cloudCoverPct}% • $windStr",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss readout",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = isCloudClearView && inspectedPoint == null,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xCC0A1424))
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                            .testTag("radar_clear_skies_hint"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WbSunny,
+                            contentDescription = null,
+                            tint = Color(0xFFFFD166),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Clear skies in view",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.92f)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = isCityOffscreen && inspectedPoint == null,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xD80A2540))
+                            .clickable {
+                                haptics.confirm()
+                                centerLat = latitude.coerceIn(MIN_MERCATOR_LAT, MAX_MERCATOR_LAT)
+                                centerLon = longitude
+                                zoomFloat = DEFAULT_ZOOM
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("radar_back_to_city"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            tint = Color(0xFF7CC4FF),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Back to $cityName",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             val showSpinner = if (selectedLayer == RadarLayer.PRECIPITATION) {
@@ -699,12 +1011,15 @@ fun InteractiveRadarMap(
                     "Now"
                 }
 
+                val scrubberShape = RoundedCornerShape(18.dp)
+                val sliderActiveColor = if (palette.isLightSurface) palette.accent else Color(0xFFD8ECFF)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(scrubberShape)
                         .background(palette.chipBg)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .border(0.85.dp, palette.cardBorder, scrubberShape)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -714,27 +1029,36 @@ fun InteractiveRadarMap(
                         Text(
                             text = "Radar History • $activeTimeLabel",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.onSkyPrimary.copy(alpha = 0.92f),
+                            color = palette.onSkyPrimary.copy(alpha = 0.94f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xB80A1424))
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .clip(CircleShape)
+                                .background(palette.chipActiveBg)
+                                .border(0.75.dp, palette.cardBorder, CircleShape)
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(statusBadgeColor)
+                            )
                             Text(
                                 text = statusBadgeText,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = statusBadgeColor
+                                color = palette.onSkyPrimary
                             )
                         }
                     }
                     SlimRadarSlider(
                         value = safeIndex.toFloat(),
                         valueRange = 0f..(frames.lastIndex.toFloat()),
-                        activeColor = palette.accent,
+                        activeColor = sliderActiveColor,
                         trackColor = palette.onSkyPrimary.copy(alpha = 0.24f),
                         onValueChange = { raw ->
                             val nextIdx = raw.toInt()
@@ -751,17 +1075,17 @@ fun InteractiveRadarMap(
                         Text(
                             text = startTimeLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.onSkySecondary.copy(alpha = 0.80f)
+                            color = palette.onSkySecondary.copy(alpha = 0.82f)
                         )
                         Text(
                             text = "Drag to rewind radar",
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.onSkySecondary.copy(alpha = 0.68f)
+                            color = palette.onSkySecondary.copy(alpha = 0.72f)
                         )
                         Text(
                             text = endLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.onSkySecondary.copy(alpha = 0.80f)
+                            color = palette.onSkySecondary.copy(alpha = 0.82f)
                         )
                     }
                 }
@@ -769,8 +1093,9 @@ fun InteractiveRadarMap(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(CircleShape)
                         .background(palette.chipBg)
+                        .border(0.85.dp, palette.cardBorder, CircleShape)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -778,28 +1103,98 @@ fun InteractiveRadarMap(
                     Text(
                         text = if (isLoading) "Loading radar timeline…" else "Pan map to explore",
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.onSkyPrimary.copy(alpha = 0.90f)
+                        color = palette.onSkyPrimary.copy(alpha = 0.92f)
                     )
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xB80A1424))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .clip(CircleShape)
+                            .background(palette.chipActiveBg)
+                            .border(0.75.dp, palette.cardBorder, CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(statusBadgeColor)
+                        )
                         Text(
                             text = statusBadgeText,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = statusBadgeColor
+                            color = palette.onSkyPrimary
                         )
                     }
+                }
+            }
+        } else if (selectedLayer == RadarLayer.WIND) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(palette.chipBg)
+                    .border(0.85.dp, palette.cardBorder, CircleShape)
+                    .padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(
+                    onClick = {
+                        haptics.tick()
+                        isWindAnimating = !isWindAnimating
+                    },
+                    modifier = Modifier.testTag("radar_wind_play_pause")
+                ) {
+                    Icon(
+                        imageVector = if (isWindAnimating) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isWindAnimating) "Pause wind flow animation" else "Play wind flow animation",
+                        tint = palette.onSkyPrimary
+                    )
+                }
+                Text(
+                    text = when {
+                        isGridLoading -> "Updating wind field…"
+                        gridError != null && regionalGrid == null -> "Unable to load wind data"
+                        !isWindAnimating -> "Wind paused • Tap any city for details"
+                        else -> "Tap city or location for wind details"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.onSkyPrimary.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.chipActiveBg)
+                        .border(0.75.dp, palette.cardBorder, CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(activeBadgeColor)
+                    )
+                    Text(
+                        text = activeBadgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = palette.onSkyPrimary
+                    )
                 }
             }
         } else {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(CircleShape)
                     .background(palette.chipBg)
+                    .border(0.85.dp, palette.cardBorder, CircleShape)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -811,22 +1206,31 @@ fun InteractiveRadarMap(
                         else -> "Pan map to explore"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.onSkyPrimary.copy(alpha = 0.90f),
+                    color = palette.onSkyPrimary.copy(alpha = 0.92f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
-                Box(
+                Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xB80A1424))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .clip(CircleShape)
+                        .background(palette.chipActiveBg)
+                        .border(0.75.dp, palette.cardBorder, CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(activeBadgeColor)
+                    )
                     Text(
                         text = activeBadgeText,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = activeBadgeColor
+                        color = palette.onSkyPrimary
                     )
                 }
             }
@@ -840,6 +1244,19 @@ fun InteractiveRadarMap(
                 windUnit = windUnit
             )
         }
+    }
+
+    val activeWindSheet = selectedWindDetail
+    if (activeWindSheet != null && selectedLayer == RadarLayer.WIND) {
+        WindDetailsBottomSheet(
+            detail = activeWindSheet,
+            windUnit = windUnit,
+            use24Hour = use24Hour,
+            onDismiss = {
+                selectedWindDetail = null
+                windFetchRequest = null
+            }
+        )
     }
 }
 

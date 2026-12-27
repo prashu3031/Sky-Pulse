@@ -56,18 +56,24 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sinh
 
-private data class WindStreakSeed(
-    val sx: Float,
-    val sy: Float,
-    val phaseOffset: Float,
-    val speedMul: Float,
-    val lengthMul: Float
+private data class WindParticleSeed(
+    val homeX: Float,
+    val homeY: Float,
+    val maxAgeSec: Float,
+    val initialAgeFrac: Float
 )
 
 private data class MapAnchorCity(
     val name: String,
     val lat: Double,
     val lon: Double
+)
+
+data class TappedMapCity(
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val isActive: Boolean
 )
 
 private data class CachedOverlaySnapshot(
@@ -135,6 +141,120 @@ private val MAJOR_MAP_CITIES = listOf(
 )
 
 /**
+ * 8-point compass direction (N, NE, E, SE, S, SW, W, NW) where wind originates from.
+ */
+fun windCompass8(degrees: Int): String {
+    val dirs = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+    val normalized = ((degrees % 360) + 360) % 360
+    val idx = ((normalized / 45.0) + 0.5).toInt() % 8
+    return dirs[idx]
+}
+
+/**
+ * Plain-English wind condition description based on Beaufort-inspired wind speed ranges (mph).
+ */
+fun windConditionDescription(speedKmh: Double): String {
+    val mph = speedKmh * 0.621371
+    return when {
+        mph < 2.0 -> "Calm"
+        mph < 5.0 -> "Light air"
+        mph < 12.0 -> "Light breeze"
+        mph < 18.0 -> "Moderate breeze"
+        mph < 25.0 -> "Fresh breeze"
+        mph < 35.0 -> "Strong breeze"
+        mph < 50.0 -> "Near gale / High wind"
+        else -> "Gale / Storm force"
+    }
+}
+
+/**
+ * Consistent 6-band wind speed color scale (defined in mph so unit switches match identical physical intensity):
+ * 0–5 mph: Light blue
+ * 5–15 mph: Cyan
+ * 15–25 mph: Green
+ * 25–35 mph: Yellow
+ * 35–50 mph: Orange
+ * 50+ mph: Red-magenta
+ */
+fun windSpeedColorArgb(speedKmh: Double): Int {
+    val mph = (speedKmh * 0.621371).toFloat().coerceAtLeast(0f)
+    val stops = floatArrayOf(0f, 5f, 15f, 25f, 35f, 50f)
+    val colors = intArrayOf(
+        0xFF7DD3FC.toInt(), // 0–5 mph: Light blue
+        0xFF06B6D4.toInt(), // 5–15 mph: Cyan
+        0xFF22C55E.toInt(), // 15–25 mph: Green
+        0xFFFACC15.toInt(), // 25–35 mph: Yellow
+        0xFFF97316.toInt(), // 35–50 mph: Orange
+        0xFFE11D48.toInt()  // 50+ mph: Red-magenta
+    )
+    return interpolateArgb(mph, stops, colors)
+}
+
+fun windSpeedColor(speedKmh: Double): Color = Color(windSpeedColorArgb(speedKmh))
+
+/**
+ * Translucent wind intensity field wash matching the exact 6-band wind speed color scale
+ * while preserving underlying map labels and coastlines.
+ */
+private fun windFieldBackdropArgb(speedKmh: Double): Int {
+    val rgb = windSpeedColorArgb(speedKmh) and 0x00FFFFFF
+    val mph = (speedKmh * 0.621371).toFloat().coerceIn(0f, 65f)
+    // Soft translucent backdrop that intensifies subtly as wind picks up
+    val alpha = (0x4A + (mph / 55f) * 0x56).roundToInt().coerceIn(0x46, 0xA8)
+    return (alpha shl 24) or rgb
+}
+
+/**
+ * Screen-space hit test for tapping active city or major map cities on the Wind Speed map.
+ */
+fun findTappedMapCity(
+    tapX: Float,
+    tapY: Float,
+    centerNormX: Double,
+    centerNormY: Double,
+    viewWidthPx: Double,
+    viewHeightPx: Double,
+    worldSizePx: Double,
+    activeCityName: String,
+    activeLat: Double,
+    activeLon: Double,
+    lonToMercatorX: (Double) -> Double,
+    latToMercatorY: (Double) -> Double,
+    maxDistPx: Float
+): TappedMapCity? {
+    fun screenPos(lat: Double, lon: Double): Pair<Float, Float> {
+        var d = lonToMercatorX(lon) - centerNormX
+        if (d > 0.5) d -= 1.0
+        if (d < -0.5) d += 1.0
+        val px = (viewWidthPx / 2.0 + d * worldSizePx).toFloat()
+        val py = (viewHeightPx / 2.0 + (latToMercatorY(lat) - centerNormY) * worldSizePx).toFloat()
+        return px to py
+    }
+
+    var best: TappedMapCity? = null
+    var bestDist = maxDistPx
+
+    val (ax, ay) = screenPos(activeLat, activeLon)
+    val activeDist = hypot(tapX - ax, tapY - ay)
+    if (activeDist <= bestDist) {
+        bestDist = activeDist
+        best = TappedMapCity(activeCityName, activeLat, activeLon, isActive = true)
+    }
+
+    for (city in MAJOR_MAP_CITIES) {
+        if (city.name.equals(activeCityName, ignoreCase = true)) continue
+        val (cx, cy) = screenPos(city.lat, city.lon)
+        if (cx !in 0f..viewWidthPx.toFloat() || cy !in 0f..viewHeightPx.toFloat()) continue
+        val d = hypot(tapX - cx, tapY - cy)
+        if (d < bestDist) {
+            bestDist = d
+            best = TappedMapCity(city.name, city.lat, city.lon, isActive = false)
+        }
+    }
+    return best
+}
+
+/**
  * iOS Weather-inspired full-viewport thermal palette (deep indigo/violet polar air,
  * crisp sky cyan-blue temperate zone, soft golden-yellow mild zone, amber/coral tropics).
  */
@@ -152,22 +272,6 @@ private fun thermalColorArgb(tempC: Double): Int {
         0xE6D62839.toInt()  // Deep crimson (42C / 108F)
     )
     return interpolateArgb(tempC.toFloat(), stops, colors)
-}
-
-/**
- * iOS Weather-inspired deep ocean-blue wind speed wash covering the entire map smoothly.
- */
-private fun windFieldBackdropArgb(speedKmh: Double): Int {
-    val stops = floatArrayOf(0f, 12f, 24f, 40f, 60f, 85f)
-    val colors = intArrayOf(
-        0x360A4A75, // Calm subtle steel-blue wash (keeps coastlines crisp)
-        0x4A106399, // Light breeze cerulean tint
-        0x5E1482BA, // Moderate cyan-blue tint
-        0x721EA3CC, // Brisk bright aqua tint
-        0x8638BDF8.toInt(), // Strong sky-teal tint
-        0x9867E8F9.toInt()  // Gale electric cyan tint
-    )
-    return interpolateArgb(speedKmh.toFloat(), stops, colors)
 }
 
 private fun interpolateArgb(value: Float, stops: FloatArray, colors: IntArray): Int {
@@ -240,11 +344,6 @@ private fun RegionalWeatherGrid.bilinearValue(
     return top + (bot - top) * ty
 }
 
-/**
- * Samples temperature seamlessly across the ENTIRE viewport (even when zooming out before the
- * fresh grid returns) by applying a smooth latitude lapse rate beyond the cached grid edges.
- * Eliminates any rectangular border or hard green box.
- */
 private fun RegionalWeatherGrid.sampleTemperatureSmooth(
     lat: Double,
     lon: Double,
@@ -275,7 +374,6 @@ private fun RegionalWeatherGrid.sampleCloudCoverSmooth(
     val v = ((latToMercY(lat) - gridMinMercY) / gridSpanMercY).coerceIn(0.0, 1.0)
     val baseCloud = bilinearValue(u, v) { it.cloudCoverPct.toDouble() }
 
-    // Gently blend toward realistic soft regional variation far outside grid edges instead of hard borders
     val outLat = when {
         lat > maxLat -> lat - maxLat
         lat < minLat -> minLat - lat
@@ -293,6 +391,11 @@ private fun RegionalWeatherGrid.sampleCloudCoverSmooth(
     return (baseCloud * (1.0 - blend) + rowMean * blend).coerceIn(0.0, 100.0)
 }
 
+/**
+ * Pure bilinear vector interpolation of actual Open-Meteo (u, v) wind components.
+ * Converts meteorological "wind coming from" degrees to screen flow vector (+X east, +Y south).
+ * Zero synthetic wave warp or random direction distortion.
+ */
 private fun RegionalWeatherGrid.sampleWindVectorSmooth(
     lat: Double,
     lon: Double,
@@ -303,40 +406,96 @@ private fun RegionalWeatherGrid.sampleWindVectorSmooth(
     val adjLon = shortestLonDelta(lon, minLon, maxLon)
     val u = ((adjLon - minLon) / (maxLon - minLon).coerceAtLeast(1e-4)).coerceIn(0.0, 1.0)
     val v = ((latToMercY(lat) - gridMinMercY) / gridSpanMercY).coerceIn(0.0, 1.0)
-    var vx = bilinearValue(u, v) { s ->
+    val vx = bilinearValue(u, v) { s ->
         val toRad = Math.toRadians(s.windDirectionDeg + 180.0)
         s.windSpeedKmh * sin(toRad)
     }
-    var vy = bilinearValue(u, v) { s ->
+    val vy = bilinearValue(u, v) { s ->
         val toRad = Math.toRadians(s.windDirectionDeg + 180.0)
         -s.windSpeedKmh * cos(toRad)
     }
-
-    // Add gentle synoptic pressure-gradient curl so streamlines swirl organically across continents
-    val du = 0.06
-    val dv = 0.06
-    val pR = bilinearValue((u + du).coerceIn(0.0, 1.0), v) { it.pressureHpa }
-    val pL = bilinearValue((u - du).coerceIn(0.0, 1.0), v) { it.pressureHpa }
-    val pD = bilinearValue(u, (v + dv).coerceIn(0.0, 1.0)) { it.pressureHpa }
-    val pU = bilinearValue(u, (v - dv).coerceIn(0.0, 1.0)) { it.pressureHpa }
-    val gradX = pR - pL
-    val gradY = pD - pU
-    // Subtle geostrophic bend (counter-clockwise around lows in northern hemisphere)
-    val hemiSign = if (lat >= 0.0) 1.0 else -1.0
-    vx += -gradY * 0.9 * hemiSign
-    vy += gradX * 0.9 * hemiSign
-
-    // Gentle large-scale planetary wave curvature so streaks feel alive like iOS Weather
-    val wave = sin(lon * 0.095 + lat * 0.065) * 0.55 + cos(lat * 0.14 - lon * 0.05) * 0.45
-    val angle = wave * 0.65
-    val ca = cos(angle)
-    val sa = sin(angle)
-    val rvx = vx * ca - vy * sa
-    val rvy = vx * sa + vy * ca
-    return rvx to rvy
+    return vx to vy
 }
 
-// Fast deterministic value noise for realistic GOES satellite-style puffy cloud structure
+private fun RegionalWeatherGrid.sampleWindGustsSmooth(
+    lat: Double,
+    lon: Double,
+    latToMercY: (Double) -> Double,
+    gridMinMercY: Double,
+    gridSpanMercY: Double
+): Double? {
+    if (samples.none { it.windGustsKmh != null }) return null
+    val adjLon = shortestLonDelta(lon, minLon, maxLon)
+    val u = ((adjLon - minLon) / (maxLon - minLon).coerceAtLeast(1e-4)).coerceIn(0.0, 1.0)
+    val v = ((latToMercY(lat) - gridMinMercY) / gridSpanMercY).coerceIn(0.0, 1.0)
+    return bilinearValue(u, v) { it.windGustsKmh ?: it.windSpeedKmh }.coerceAtLeast(0.0)
+}
+
+data class InspectedMapPoint(
+    val latitude: Double,
+    val longitude: Double,
+    val temperatureC: Double,
+    val cloudCoverPct: Int,
+    val windSpeedKmh: Double,
+    val windDirectionDeg: Int,
+    val windGustsKmh: Double? = null
+)
+
+fun sampleRegionalPointAt(
+    grid: RegionalWeatherGrid,
+    lat: Double,
+    lon: Double,
+    latToMercatorY: (Double) -> Double
+): InspectedMapPoint {
+    val gridMinMercY = latToMercatorY(grid.maxLat)
+    val gridMaxMercY = latToMercatorY(grid.minLat)
+    val gridSpanMercY = (gridMaxMercY - gridMinMercY).coerceAtLeast(1e-6)
+
+    val tempC = grid.sampleTemperatureSmooth(lat, lon, latToMercatorY, gridMinMercY, gridSpanMercY)
+    val cloudPct = grid.sampleCloudCoverSmooth(lat, lon, latToMercatorY, gridMinMercY, gridSpanMercY)
+        .roundToInt()
+        .coerceIn(0, 100)
+    val (vx, vy) = grid.sampleWindVectorSmooth(lat, lon, latToMercatorY, gridMinMercY, gridSpanMercY)
+    val windSpd = hypot(vx, vy)
+    val dirFromDeg = (((Math.toDegrees(kotlin.math.atan2(vx, -vy)) - 180.0) % 360.0) + 360.0) % 360.0
+    val gusts = grid.sampleWindGustsSmooth(lat, lon, latToMercatorY, gridMinMercY, gridSpanMercY)
+    return InspectedMapPoint(
+        latitude = lat,
+        longitude = lon,
+        temperatureC = tempC,
+        cloudCoverPct = cloudPct,
+        windSpeedKmh = windSpd,
+        windDirectionDeg = dirFromDeg.roundToInt() % 360,
+        windGustsKmh = gusts
+    )
+}
+
+fun isViewportClearOfClouds(
+    grid: RegionalWeatherGrid,
+    minLat: Double,
+    maxLat: Double,
+    minLon: Double,
+    maxLon: Double,
+    activeCloudPct: Int?,
+    latToMercatorY: (Double) -> Double
+): Boolean {
+    val gridMinMercY = latToMercatorY(grid.maxLat)
+    val gridMaxMercY = latToMercatorY(grid.minLat)
+    val gridSpanMercY = (gridMaxMercY - gridMinMercY).coerceAtLeast(1e-6)
+    var sum = 0.0
+    var count = 0
+    for (r in 0..2) {
+        val lat = minLat + (r / 2.0) * (maxLat - minLat)
+        for (c in 0..2) {
+            val lon = minLon + (c / 2.0) * (maxLon - minLon)
+            sum += grid.sampleCloudCoverSmooth(lat, lon, latToMercatorY, gridMinMercY, gridSpanMercY)
+            count++
+        }
+    }
+    val avgPct = sum / count.coerceAtLeast(1)
+    return avgPct <= 8.0 && (activeCloudPct == null || activeCloudPct <= 12)
+}
+
 private fun hash2d(ix: Int, iy: Int): Float {
     var n = ix * 374761393 + iy * 668265263
     n = (n xor (n ushr 13)) * 1274126177
@@ -370,7 +529,6 @@ private fun fbmCloudNoiseNormalized(x: Float, y: Float): Float {
         freq *= 2.07f
         amp *= 0.48f
     }
-    // 4-octave averaged uniform noise clusters tightly in [0.28..0.72]; stretch it cleanly to [0..1]!
     val raw = sum / norm
     return ((raw - 0.28f) / 0.44f).coerceIn(0f, 1f)
 }
@@ -392,7 +550,6 @@ private fun buildViewportSnapshot(
     val gridMaxMercY = latToMercatorY(grid.minLat)
     val gridSpanMercY = (gridMaxMercY - gridMinMercY).coerceAtLeast(1e-6)
 
-    // Keep cloud puff scale natural relative to the visible map span while anchored in world coordinates
     val spanNormX = (maxNormX - minNormX).coerceAtLeast(1e-4)
     val cloudFreq = (7.2 / spanNormX).coerceIn(4.5, 420.0).toFloat()
 
@@ -405,7 +562,6 @@ private fun buildViewportSnapshot(
             pixels[y * bw + x] = when (layer) {
                 RadarLayer.TEMPERATURE -> {
                     val tempC = grid.sampleTemperatureSmooth(lat, lon, latToMercatorY, gridMinMercY, gridSpanMercY)
-                    // Subtle micro-texture matching iOS Weather high-res thermal contour shading
                     val tex = (fbmCloudNoiseNormalized((nx * 58.0).toFloat(), (ny * 58.0).toFloat()) - 0.5f) * 2.4
                     thermalColorArgb(tempC + tex)
                 }
@@ -418,12 +574,10 @@ private fun buildViewportSnapshot(
                     } else {
                         val cx = (nx * cloudFreq).toFloat()
                         val cy = (ny * cloudFreq).toFloat()
-                        // Domain warp produces realistic comma clouds, fronts & billowing cumulus decks
                         val warpX = (valueNoise(cx * 0.85f, cy * 0.85f) - 0.5f) * 1.45f
                         val warpY = (valueNoise(cx * 0.85f + 5.7f, cy * 0.85f + 2.9f) - 0.5f) * 1.45f
                         val n = fbmCloudNoiseNormalized(cx + warpX, cy + warpY)
 
-                        // Properly calibrated threshold across normalized [0..1] fBm so clouds are unmistakably visible
                         val threshold = (0.86f - coverFrac * 0.78f).coerceIn(0.05f, 0.86f)
                         val edge = ((n - threshold) / 0.28f).coerceIn(0f, 1f)
                         val density = edge * edge * (3f - 2f * edge)
@@ -434,7 +588,6 @@ private fun buildViewportSnapshot(
                         if (alpha == 0) {
                             0
                         } else {
-                            // Sunlit top ridges (#FFFFFF) with cool slate-blue shadows on the underside
                             val nLight = fbmCloudNoiseNormalized(cx + warpX - 0.09f, cy + warpY - 0.09f)
                             val lit = (0.58f + (n - nLight) * 2.4f + density * 0.22f).coerceIn(0f, 1f)
                             val r = (196 + lit * 59).roundToInt().coerceIn(0, 255)
@@ -479,9 +632,9 @@ fun RegionalRadarLayerOverlay(
     worldSizePx: Double,
     lonToMercatorX: (Double) -> Double,
     latToMercatorY: (Double) -> Double,
+    animateWindParticles: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    // Quantize snapshot camera lightly + add generous 35% margin so panning stays buttery 60fps with ZERO hard edges!
     val halfWNorm = if (worldSizePx > 0.0) (viewWidthPx / 2.0) / worldSizePx else 0.08
     val halfHNorm = if (worldSizePx > 0.0) (viewHeightPx / 2.0) / worldSizePx else 0.08
     val spanW = (halfWNorm * 2.0).coerceAtLeast(1e-4)
@@ -513,28 +666,84 @@ fun RegionalRadarLayerOverlay(
         }
     }
 
-    // 92 sleek, breathable wind streamline seeds so the underlying map remains crisp and readable
-    val windStreaks = remember {
-        List(92) { idx ->
-            val sx = ((idx * 73 + 17) % 199) / 199f
-            val sy = ((idx * 41 + 29) % 179) / 179f
-            val phase = ((idx * 37) % 100) / 100f
-            val speedMul = 0.78f + ((idx * 23) % 44) / 100f
-            val lenMul = 0.68f + ((idx * 19) % 45) / 100f
-            WindStreakSeed(sx, sy, phase, speedMul, lenMul)
+    // 72 evenly distributed stratified particle anchors (9×8 lattice with subtle deterministic offset so no clumping)
+    val particleSeeds = remember {
+        val cols = 9
+        val rows = 8
+        ArrayList<WindParticleSeed>(cols * rows).apply {
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val idx = r * cols + c
+                    val jx = (hash2d(c * 13 + 7, r * 17 + 3) - 0.5f) * 0.55f
+                    val jy = (hash2d(c * 19 + 11, r * 23 + 5) - 0.5f) * 0.55f
+                    val hx = ((c + 0.5f + jx) / cols).coerceIn(0.02f, 0.98f)
+                    val hy = ((r + 0.5f + jy) / rows).coerceIn(0.02f, 0.98f)
+                    val maxAge = 2.6f + hash2d(idx, 31) * 1.8f
+                    val initFrac = (idx * 0.173f) % 1f
+                    add(WindParticleSeed(hx, hy, maxAge, initFrac))
+                }
+            }
         }
     }
 
-    val elapsedState = remember { mutableFloatStateOf(0f) }
-    val animateWind = selectedLayer == RadarLayer.WIND
-    LaunchedEffect(animateWind) {
-        if (!animateWind) return@LaunchedEffect
+    // Mutable particle positions advected continuously in screen-normalized [0..1] space by real wind velocity
+    val pX = remember(particleSeeds) { FloatArray(particleSeeds.size) { particleSeeds[it].homeX } }
+    val pY = remember(particleSeeds) { FloatArray(particleSeeds.size) { particleSeeds[it].homeY } }
+    val pAge = remember(particleSeeds) { FloatArray(particleSeeds.size) { particleSeeds[it].maxAgeSec * particleSeeds[it].initialAgeFrac } }
+    val frameTick = remember { mutableFloatStateOf(0f) }
+
+    val shouldRunWindAnim = selectedLayer == RadarLayer.WIND && animateWindParticles
+    LaunchedEffect(shouldRunWindAnim, grid, centerNormX, centerNormY, worldSizePx, viewWidthPx, viewHeightPx) {
+        if (!shouldRunWindAnim) return@LaunchedEffect
+        val gridMinMercY = latToMercatorY(grid.maxLat)
+        val gridMaxMercY = latToMercatorY(grid.minLat)
+        val gridSpanMercY = (gridMaxMercY - gridMinMercY).coerceAtLeast(1e-6)
+        val safeW = viewWidthPx.coerceAtLeast(1.0)
+        val safeH = viewHeightPx.coerceAtLeast(1.0)
+        val aspectXToY = (safeW / safeH).toFloat().coerceAtLeast(0.5f)
+
         var lastNanos = 0L
         while (true) {
             withFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
                     val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    elapsedState.floatValue += dt
+
+                    fun sampleNormVel(nx: Float, ny: Float): Pair<Double, Double> {
+                        val worldX = centerNormX + (nx - 0.5) * safeW / worldSizePx
+                        val worldY = (centerNormY + (ny - 0.5) * safeH / worldSizePx).coerceIn(0.02, 0.98)
+                        val lat = mercatorYToLatLocal(worldY)
+                        val lon = worldX * 360.0 - 180.0
+                        return grid.sampleWindVectorSmooth(lat, lon, latToMercatorY, gridMinMercY, gridSpanMercY)
+                    }
+
+                    // Advect every particle along the true Open-Meteo vector field using RK2 midpoint integration.
+                    // Speed is strictly proportional to real windSpeedKmh (calm air crawls, strong wind streams briskly).
+                    val normSpeedPerKmh = 0.0029f // e.g., 10 km/h ~ 2.9%/s, 30 km/h ~ 8.7%/s, 60 km/h ~ 17.4%/s
+                    for (i in particleSeeds.indices) {
+                        val seed = particleSeeds[i]
+                        pAge[i] += dt
+                        val curX = pX[i]
+                        val curY = pY[i]
+
+                        val (vx1, vy1) = sampleNormVel(curX, curY)
+                        val spd1 = hypot(vx1, vy1)
+                        val stepX1 = (vx1.toFloat() * normSpeedPerKmh / aspectXToY) * dt
+                        val stepY1 = (vy1.toFloat() * normSpeedPerKmh) * dt
+
+                        val (vx2, vy2) = sampleNormVel(curX + stepX1 * 0.5f, curY + stepY1 * 0.5f)
+                        val nextX = curX + (vx2.toFloat() * normSpeedPerKmh / aspectXToY) * dt
+                        val nextY = curY + (vy2.toFloat() * normSpeedPerKmh) * dt
+
+                        if (pAge[i] >= seed.maxAgeSec || nextX !in -0.04f..1.04f || nextY !in -0.04f..1.04f || spd1 < 0.05) {
+                            pX[i] = seed.homeX
+                            pY[i] = seed.homeY
+                            pAge[i] = 0f
+                        } else {
+                            pX[i] = nextX
+                            pY[i] = nextY
+                        }
+                    }
+                    frameTick.floatValue += dt
                 }
                 lastNanos = frameNanos
             }
@@ -564,7 +773,7 @@ fun RegionalRadarLayerOverlay(
     }
     val cityLabelStrokePaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xC807111F.toInt()
+            color = 0xDC06101D.toInt()
             style = Paint.Style.STROKE
             strokeJoin = Paint.Join.ROUND
             textAlign = Paint.Align.CENTER
@@ -579,11 +788,33 @@ fun RegionalRadarLayerOverlay(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
     }
+    val citySubLabelStrokePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xDC06101D.toInt()
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+    }
+    val citySubLabelFillPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE2F1FF.toInt()
+            style = Paint.Style.FILL
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+    }
 
     Canvas(modifier = modifier.fillMaxSize()) {
+        // Subscribe to frameTick during wind animation so Canvas redraws smoothly every frame
+        if (selectedLayer == RadarLayer.WIND) {
+            @Suppress("UNUSED_VARIABLE")
+            val tick = frameTick.floatValue
+        }
+
         val w = size.width
         val h = size.height
-        val t = if (animateWind) elapsedState.floatValue else 0f
 
         val gridMinMercY = latToMercatorY(grid.maxLat)
         val gridMaxMercY = latToMercatorY(grid.minLat)
@@ -600,7 +831,7 @@ fun RegionalRadarLayerOverlay(
             return (h / 2.0 + (latToMercatorY(lat) - centerNormY) * worldSizePx).toFloat()
         }
 
-        // 1. Draw full-viewport edge-to-edge heatmap / ocean-blue wind field / satellite clouds
+        // 1. Draw full-viewport edge-to-edge heatmap / color-scaled wind field / satellite clouds
         if (overlaySnapshot != null) {
             var dxStart = overlaySnapshot.minNormX - centerNormX
             if (dxStart > 0.5) dxStart -= 1.0
@@ -617,7 +848,7 @@ fun RegionalRadarLayerOverlay(
                 alpha = when (selectedLayer) {
                     RadarLayer.TEMPERATURE -> 0.42f
                     RadarLayer.CLOUDS -> 0.90f
-                    RadarLayer.WIND -> 0.56f
+                    RadarLayer.WIND -> 0.52f
                     RadarLayer.PRECIPITATION -> 0f
                 },
                 filterQuality = FilterQuality.Medium
@@ -636,100 +867,212 @@ fun RegionalRadarLayerOverlay(
 
         when (selectedLayer) {
             RadarLayer.WIND -> {
-                // Sleek flowing white/pale-cyan streamline ribbons floating cleanly over the visible map
-                val stepBase = 4.6.dp.toPx()
-                val segCount = 7
-                for (seed in windStreaks) {
-                    val phase = (t * 0.44f * seed.speedMul + seed.phaseOffset) % 1f
-                    val fade = sin(phase * PI.toFloat()).coerceIn(0f, 1f)
-                    if (fade < 0.05f) continue
+                fun sampleScreenWind(px: Float, py: Float): Pair<Double, Double> {
+                    val worldX = centerNormX + (px - w / 2.0) / worldSizePx
+                    val worldY = (centerNormY + (py - h / 2.0) / worldSizePx).coerceIn(0.02, 0.98)
+                    val sLat = mercatorYToLatLocal(worldY)
+                    val sLon = worldX * 360.0 - 180.0
+                    return grid.sampleWindVectorSmooth(sLat, sLon, latToMercatorY, gridMinMercY, gridSpanMercY)
+                }
 
-                    var cx = seed.sx * w
-                    var cy = seed.sy * h
-                    // Offset start position along advection slightly with phase so streaks visibly glide forward
-                    val initNormX = centerNormX + (cx - w / 2.0) / worldSizePx
-                    val initNormY = (centerNormY + (cy - h / 2.0) / worldSizePx).coerceIn(0.02, 0.98)
-                    val initLat = mercatorYToLatLocal(initNormY)
-                    val initLon = initNormX * 360.0 - 180.0
-                    val (ivx, ivy) = grid.sampleWindVectorSmooth(initLat, initLon, latToMercatorY, gridMinMercY, gridSpanMercY)
-                    val ispd = hypot(ivx, ivy).coerceAtLeast(1.0)
-                    val drift = (phase - 0.5f) * 22.dp.toPx() * seed.speedMul
-                    cx += (ivx / ispd).toFloat() * drift
-                    cy += (ivy / ispd).toFloat() * drift
+                // Draw smooth curved wind particles tracing backward along real interpolated streamlines via RK2
+                val trailSteps = 6
+                val baseStepPx = 4.6.dp.toPx()
+                val path = Path()
+                for (i in particleSeeds.indices) {
+                    val seed = particleSeeds[i]
+                    val lifeFrac = (pAge[i] / seed.maxAgeSec).coerceIn(0f, 1f)
+                    // Smooth fade in & out (keep high visibility when paused)
+                    val fade = if (animateWindParticles) {
+                        sin(lifeFrac * PI.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0.88f
+                    }
+                    if (fade < 0.04f) continue
 
-                    val path = Path()
-                    path.moveTo(cx, cy)
-                    var headX = cx
-                    var headY = cy
-                    var avgSpd = ispd
-                    val segLen = stepBase * seed.lengthMul * (0.65f + (ispd.toFloat() / 38f).coerceIn(0f, 0.70f))
+                    val headX = pX[i] * w
+                    val headY = pY[i] * h
+                    val (hvx, hvy) = sampleScreenWind(headX, headY)
+                    val headSpd = hypot(hvx, hvy)
+                    if (headSpd < 0.4) continue
 
-                    for (s in 0 until segCount) {
-                        val sNormX = centerNormX + (headX - w / 2.0) / worldSizePx
-                        val sNormY = (centerNormY + (headY - h / 2.0) / worldSizePx).coerceIn(0.02, 0.98)
-                        val sLat = mercatorYToLatLocal(sNormY)
-                        val sLon = sNormX * 360.0 - 180.0
-                        val (vx, vy) = grid.sampleWindVectorSmooth(sLat, sLon, latToMercatorY, gridMinMercY, gridSpanMercY)
-                        val spd = hypot(vx, vy).coerceAtLeast(0.8)
-                        avgSpd = avgSpd * 0.65 + spd * 0.35
-                        headX += (vx / spd).toFloat() * segLen
-                        headY += (vy / spd).toFloat() * segLen
-                        path.lineTo(headX, headY)
+                    // Length scales cleanly with real wind speed (calm = short subtle dash, strong = long flowing ribbon)
+                    val stepLen = (baseStepPx * (0.48f + (headSpd.toFloat() / 34f).coerceIn(0f, 1.05f)))
+                        .coerceIn(2.0.dp.toPx(), 7.8.dp.toPx())
+
+                    var bx = headX
+                    var by = headY
+                    path.reset()
+                    path.moveTo(bx, by)
+                    var avgSpd = headSpd
+
+                    for (s in 0 until trailSteps) {
+                        val (vx1, vy1) = sampleScreenWind(bx, by)
+                        val sp1 = hypot(vx1, vy1)
+                        if (sp1 < 0.3) break
+                        val midX = bx - (vx1 / sp1).toFloat() * stepLen * 0.5f
+                        val midY = by - (vy1 / sp1).toFloat() * stepLen * 0.5f
+
+                        val (vx2, vy2) = sampleScreenWind(midX, midY)
+                        val sp2 = hypot(vx2, vy2).coerceAtLeast(0.3)
+                        avgSpd = avgSpd * 0.72 + sp2 * 0.28
+                        bx -= (vx2 / sp2).toFloat() * stepLen
+                        by -= (vy2 / sp2).toFloat() * stepLen
+                        path.lineTo(bx, by)
                     }
 
-                    val speedAlpha = (0.30f + (avgSpd.toFloat() / 45f).coerceIn(0f, 0.44f)) * fade
-                    val streakColor = if (avgSpd >= 42.0) Color(0xFFBDF4FF) else Color.White
+                    val speedColor = windSpeedColor(avgSpd)
+                    val intensityAlpha = (0.42f + (avgSpd.toFloat() / 42f).coerceIn(0f, 0.44f)) * fade
+
+                    // Subtle dark backing stroke for readability over bright light-mode map tiles
                     drawPath(
                         path = path,
-                        color = streakColor.copy(alpha = speedAlpha * 0.72f),
-                        style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        color = Color(0xFF06101D).copy(alpha = intensityAlpha * 0.35f),
+                        style = Stroke(width = 3.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
-                    // Bright crisp leading glint tip on each wind streak
-                    drawCircle(
-                        color = Color.White.copy(alpha = (speedAlpha * 1.15f).coerceAtMost(0.86f)),
-                        radius = 1.15.dp.toPx(),
-                        center = Offset(headX, headY)
+                    // Main wind-speed-colored curved trail
+                    drawPath(
+                        path = path,
+                        color = speedColor.copy(alpha = intensityAlpha * 0.85f),
+                        style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    // Luminous inner white core so streaks pop cleanly against tinted wind wash
+                    drawPath(
+                        path = path,
+                        color = Color.White.copy(alpha = intensityAlpha * 0.55f),
+                        style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+
+                    // Crisp directional arrowhead chevron pointing where wind blows toward
+                    val ux = (hvx / headSpd).toFloat()
+                    val uy = (hvy / headSpd).toFloat()
+                    val pxN = -uy
+                    val pyN = ux
+                    val arrowLen = (3.8.dp.toPx() + (headSpd.toFloat() / 55f).coerceIn(0f, 1.8f) * 1.dp.toPx())
+                    val arrowW = arrowLen * 0.62f
+
+                    val tip = Offset(headX + ux * 1.2.dp.toPx(), headY + uy * 1.2.dp.toPx())
+                    val wingL = Offset(tip.x - ux * arrowLen + pxN * arrowW, tip.y - uy * arrowLen + pyN * arrowW)
+                    val wingR = Offset(tip.x - ux * arrowLen - pxN * arrowW, tip.y - uy * arrowLen - pyN * arrowW)
+
+                    drawLine(
+                        color = Color.White.copy(alpha = (intensityAlpha * 1.05f).coerceAtMost(0.95f)),
+                        start = wingL,
+                        end = tip,
+                        strokeWidth = 1.35.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = (intensityAlpha * 1.05f).coerceAtMost(0.95f)),
+                        start = wingR,
+                        end = tip,
+                        strokeWidth = 1.35.dp.toPx(),
+                        cap = StrokeCap.Round
                     )
                 }
 
-                // Clean iOS-style white city dots + crisp city name & wind speed directly beneath
+                // Interactive city markers showing wind speed + 8-point compass direction + flow arrow
                 val placedBoxes = ArrayList<RectF>()
-                cityLabelFillPaint.textSize = 10.5.dp.toPx()
-                cityLabelStrokePaint.textSize = 10.5.dp.toPx()
+                cityLabelFillPaint.textSize = 10.2.dp.toPx()
+                cityLabelStrokePaint.textSize = 10.2.dp.toPx()
                 cityLabelStrokePaint.strokeWidth = 3.0.dp.toPx()
+                citySubLabelFillPaint.textSize = 9.0.dp.toPx()
+                citySubLabelStrokePaint.textSize = 9.0.dp.toPx()
+                citySubLabelStrokePaint.strokeWidth = 2.6.dp.toPx()
 
-                fun tryPlaceWindCityDot(name: String, speedKmh: Double, px: Float, py: Float, isActive: Boolean) {
+                fun tryPlaceWindCityDot(
+                    name: String,
+                    speedKmh: Double,
+                    directionFromDeg: Int,
+                    px: Float,
+                    py: Float,
+                    isActive: Boolean
+                ) {
                     val spdText = if (windUnit == WindUnit.MPH) {
                         "${(speedKmh * 0.621371).roundToInt()} mph"
                     } else {
                         "${speedKmh.roundToInt()} km/h"
                     }
-                    val fullLabel = if (isActive) "$name • $spdText" else name
-                    val tw = cityLabelFillPaint.measureText(fullLabel)
-                    val halfW = (tw / 2f).coerceAtLeast(18.dp.toPx())
-                    val topClear = py - 8.dp.toPx()
-                    val botClear = py + 24.dp.toPx()
-                    if (!isClearOfChrome(px, (topClear + botClear) * 0.5f, halfW, 18.dp.toPx())) return
+                    val compass = windCompass8(directionFromDeg)
+                    val line1 = name
+                    val line2 = "$spdText $compass"
+                    val tw = maxOf(
+                        cityLabelFillPaint.measureText(line1),
+                        citySubLabelFillPaint.measureText(line2)
+                    )
+                    val halfW = (tw / 2f).coerceAtLeast(22.dp.toPx())
+                    val topClear = py - 12.dp.toPx()
+                    val botClear = py + 34.dp.toPx()
+                    if (!isClearOfChrome(px, (topClear + botClear) * 0.5f, halfW, 23.dp.toPx())) return
                     val rect = RectF(px - halfW - 6.dp.toPx(), topClear, px + halfW + 6.dp.toPx(), botClear)
                     if (placedBoxes.any { RectF.intersects(it, rect) }) return
                     placedBoxes.add(rect)
 
-                    val dotR = if (isActive) 5.5.dp.toPx() else 4.0.dp.toPx()
-                    if (isActive) {
-                        drawCircle(color = Color(0x5538BDF8), radius = 11.dp.toPx(), center = Offset(px, py))
-                    }
-                    drawCircle(color = Color.Black.copy(alpha = 0.28f), radius = dotR + 1.dp.toPx(), center = Offset(px, py + 1.dp.toPx()))
-                    drawCircle(color = Color.White, radius = dotR, center = Offset(px, py))
+                    val bandColor = windSpeedColor(speedKmh)
+                    val dotR = if (isActive) 6.5.dp.toPx() else 4.8.dp.toPx()
 
-                    val labelY = py + dotR + 11.5.dp.toPx()
-                    drawContext.canvas.nativeCanvas.drawText(fullLabel, px, labelY, cityLabelStrokePaint)
-                    drawContext.canvas.nativeCanvas.drawText(fullLabel, px, labelY, cityLabelFillPaint)
+                    if (isActive) {
+                        drawCircle(color = bandColor.copy(alpha = 0.36f), radius = 14.dp.toPx(), center = Offset(px, py))
+                        drawCircle(color = Color.White.copy(alpha = 0.85f), radius = 10.dp.toPx(), center = Offset(px, py), style = Stroke(width = 1.4.dp.toPx()))
+                    }
+
+                    // Small directional wind arrow emerging from the dot toward downwind direction
+                    val toRad = Math.toRadians(directionFromDeg + 180.0)
+                    val dx = sin(toRad).toFloat()
+                    val dy = -cos(toRad).toFloat()
+                    val arrowTip = Offset(px + dx * (dotR + 7.dp.toPx()), py + dy * (dotR + 7.dp.toPx()))
+                    val arrowBase = Offset(px + dx * dotR, py + dy * dotR)
+                    drawLine(
+                        color = Color(0xFF06101D).copy(alpha = 0.65f),
+                        start = arrowBase,
+                        end = arrowTip,
+                        strokeWidth = 3.0.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color.White,
+                        start = arrowBase,
+                        end = arrowTip,
+                        strokeWidth = 1.6.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    val perpX = -dy
+                    val perpY = dx
+                    val aWing = 3.2.dp.toPx()
+                    drawLine(
+                        color = Color.White,
+                        start = arrowTip,
+                        end = Offset(arrowTip.x - dx * aWing + perpX * aWing * 0.65f, arrowTip.y - dy * aWing + perpY * aWing * 0.65f),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color.White,
+                        start = arrowTip,
+                        end = Offset(arrowTip.x - dx * aWing - perpX * aWing * 0.65f, arrowTip.y - dy * aWing - perpY * aWing * 0.65f),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+
+                    drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = dotR + 1.2.dp.toPx(), center = Offset(px, py + 1.dp.toPx()))
+                    drawCircle(color = Color.White, radius = dotR, center = Offset(px, py))
+                    drawCircle(color = bandColor, radius = (dotR - 1.6.dp.toPx()).coerceAtLeast(2.dp.toPx()), center = Offset(px, py))
+
+                    val native = drawContext.canvas.nativeCanvas
+                    val labelY1 = py + dotR + 12.dp.toPx()
+                    val labelY2 = labelY1 + 10.5.dp.toPx()
+                    native.drawText(line1, px, labelY1, cityLabelStrokePaint)
+                    native.drawText(line1, px, labelY1, cityLabelFillPaint)
+                    native.drawText(line2, px, labelY2, citySubLabelStrokePaint)
+                    native.drawText(line2, px, labelY2, citySubLabelFillPaint)
                 }
 
+                // Active / selected city ALWAYS drawn first
                 if (currentWeather != null) {
                     tryPlaceWindCityDot(
                         name = activeCityName,
                         speedKmh = currentWeather.windSpeedKmh,
+                        directionFromDeg = currentWeather.windDirectionDeg,
                         px = projectX(activeLon),
                         py = projectY(activeLat),
                         isActive = true
@@ -741,12 +1084,20 @@ fun RegionalRadarLayerOverlay(
                     val py = projectY(city.lat)
                     if (px !in 0f..w || py !in 0f..h) continue
                     val (vx, vy) = grid.sampleWindVectorSmooth(city.lat, city.lon, latToMercatorY, gridMinMercY, gridSpanMercY)
-                    tryPlaceWindCityDot(city.name, hypot(vx, vy), px, py, isActive = false)
+                    val spd = hypot(vx, vy)
+                    val dirFromDeg = (((Math.toDegrees(kotlin.math.atan2(vx, -vy)) - 180.0) % 360.0) + 360.0) % 360.0
+                    tryPlaceWindCityDot(
+                        name = city.name,
+                        speedKmh = spd,
+                        directionFromDeg = dirFromDeg.roundToInt() % 360,
+                        px = px,
+                        py = py,
+                        isActive = false
+                    )
                 }
             }
 
             RadarLayer.TEMPERATURE, RadarLayer.CLOUDS -> {
-                // Clean iOS-style white circular metric badges with city name directly beneath!
                 val placedBoxes = ArrayList<RectF>()
                 badgeActiveStrokePaint.strokeWidth = 2.0.dp.toPx()
                 cityLabelFillPaint.textSize = 10.5.dp.toPx()
@@ -786,7 +1137,6 @@ fun RegionalRadarLayerOverlay(
                     native.drawText(cityLabel, px, nameY, cityLabelFillPaint)
                 }
 
-                // 1. Active city FIRST using exact Single Source of Truth weather
                 if (currentWeather != null) {
                     val badgeVal = if (selectedLayer == RadarLayer.TEMPERATURE) {
                         WeatherFormatter.formatTemp(currentWeather.temperatureC, tempUnit, includeUnit = false).replace("°", "")
@@ -802,7 +1152,6 @@ fun RegionalRadarLayerOverlay(
                     )
                 }
 
-                // 2. Visible real cities across the map
                 for (city in MAJOR_MAP_CITIES) {
                     if (city.name.equals(activeCityName, ignoreCase = true)) continue
                     val px = projectX(city.lon)
@@ -841,6 +1190,73 @@ fun RadarLayerLegend(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSkyPalette.current
+    if (selectedLayer == RadarLayer.WIND) {
+        val bandColors = listOf(
+            Color(0xFF7DD3FC), // 0–5 mph: Light blue
+            Color(0xFF06B6D4), // 5–15 mph: Cyan
+            Color(0xFF22C55E), // 15–25 mph: Green
+            Color(0xFFFACC15), // 25–35 mph: Yellow
+            Color(0xFFF97316), // 35–50 mph: Orange
+            Color(0xFFE11D48)  // 50+ mph: Red-magenta
+        )
+        val bandLabels = if (windUnit == WindUnit.MPH) {
+            listOf("0–5", "5–15", "15–25", "25–35", "35–50", "50+")
+        } else {
+            listOf("0–8", "8–24", "24–40", "40–56", "56–80", "80+")
+        }
+        androidx.compose.foundation.layout.Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+            ) {
+                bandColors.forEach { color ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(8.dp)
+                            .background(color)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                bandLabels.forEach { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.onSkyPrimary.copy(alpha = 0.88f),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Arrows show flow • Direction = where wind comes from",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.onSkySecondary.copy(alpha = 0.78f)
+                )
+                Text(
+                    text = windUnit.symbol,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.onSkyPrimary.copy(alpha = 0.85f)
+                )
+            }
+        }
+        return
+    }
+
     val (leftLabel, rightLabel, gradientColors) = when (selectedLayer) {
         RadarLayer.PRECIPITATION -> Triple(
             "Light",
@@ -878,18 +1294,7 @@ fun RadarLayerLegend(
                 Color(0xFFD62839)
             )
         )
-        RadarLayer.WIND -> Triple(
-            "Calm",
-            if (windUnit == WindUnit.MPH) "50+ mph" else "85+ km/h",
-            listOf(
-                Color(0xFF0A3D62),
-                Color(0xFF105B8F),
-                Color(0xFF1479B2),
-                Color(0xFF1C9FCC),
-                Color(0xFF38BDF8),
-                Color(0xFF67E8F9)
-            )
-        )
+        RadarLayer.WIND -> Triple("", "", emptyList()) // handled above
     }
 
     Row(

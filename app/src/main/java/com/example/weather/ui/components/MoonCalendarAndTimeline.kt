@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,9 +74,11 @@ fun MoonriseTimelineCard(
     selectedHourFraction: Double, // 0.0..24.0
     timeZone: TimeZone,
     use24Hour: Boolean,
+    onHourSelected: ((Double) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSkyPalette.current
+    val haptics = LocalSkyPulseHaptics.current
     val samples = dayEvents.samples
 
     val riseLabel = when {
@@ -113,11 +118,38 @@ fun MoonriseTimelineCard(
         val curveBelowColor = palette.onSkySecondary.copy(alpha = 0.35f)
         val horizonColor = palette.onSkySecondary.copy(alpha = 0.42f)
 
+        val dragModifier = if (onHourSelected != null) {
+            var lastQuarterHour = (selectedHourFraction * 4.0).roundToInt()
+            Modifier
+                .pointerInput(dayEvents.dateMillisStartOfDay) {
+                    detectTapGestures { offset ->
+                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        haptics.tick()
+                        onHourSelected(frac * 23.98)
+                    }
+                }
+                .pointerInput(dayEvents.dateMillisStartOfDay) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        val hr = frac * 23.98
+                        val step = (hr * 4.0).roundToInt()
+                        if (step != lastQuarterHour) {
+                            lastQuarterHour = step
+                            haptics.tick()
+                        }
+                        onHourSelected(hr)
+                    }
+                }
+        } else Modifier
+
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(126.dp)
+                .height(132.dp)
                 .padding(vertical = 4.dp)
+                .then(dragModifier)
+                .testTag("moonrise_timeline_canvas")
         ) {
             if (samples.size < 2) return@Canvas
             val w = size.width
@@ -257,6 +289,16 @@ fun MoonriseTimelineCard(
             TimelineMetricPill("Moonrise", riseLabel, AmberWarning, Modifier.weight(1f))
             TimelineMetricPill("Peak Alt", peakLabel, Color(0xFF38BDF8), Modifier.weight(1f))
             TimelineMetricPill("Moonset", setLabel, Color(0xFFA78BFA), Modifier.weight(1f))
+        }
+        if (onHourSelected != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Tap or drag the altitude curve to scrub time of day",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.onSkySecondary.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

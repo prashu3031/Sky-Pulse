@@ -58,6 +58,7 @@ data class OpenMeteoHourlyDto(
     val visibility: List<Double?> = emptyList(),
     @Json(name = "wind_speed_10m") val windSpeed10m: List<Double?> = emptyList(),
     @Json(name = "wind_direction_10m") val windDirection10m: List<Int?> = emptyList(),
+    @Json(name = "wind_gusts_10m") val windGusts10m: List<Double?> = emptyList(),
     @Json(name = "uv_index") val uvIndex: List<Double?> = emptyList(),
     @Json(name = "is_day") val isDay: List<Int?> = emptyList(),
     @Json(name = "cloud_cover") val cloudCover: List<Int?> = emptyList(),
@@ -257,9 +258,21 @@ interface OpenMeteoForecastApi {
     suspend fun getBatchCurrent(
         @Query("latitude", encoded = true) latitudes: String,
         @Query("longitude", encoded = true) longitudes: String,
-        @Query("current") current: String = "temperature_2m,cloud_cover,wind_speed_10m,wind_direction_10m,pressure_msl",
+        @Query("current") current: String = "temperature_2m,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl",
         @Query("timezone") timezone: String = "GMT"
     ): List<OpenMeteoForecastResponse>
+
+    @GET("v1/forecast")
+    suspend fun getPointWindForecast(
+        @Query("latitude") latitude: Double,
+        @Query("longitude") longitude: Double,
+        @Query("current") current: String = "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+        @Query("hourly") hourly: String = "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+        @Query("forecast_hours") forecastHours: Int = 24,
+        @Query("daily") daily: String = "wind_speed_10m_max",
+        @Query("forecast_days") forecastDays: Int = 2,
+        @Query("timezone") timezone: String = "auto"
+    ): OpenMeteoForecastResponse
 }
 
 interface OpenMeteoAirQualityApi {

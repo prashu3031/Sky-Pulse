@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EmeraldGood
+import com.example.ui.theme.LocalContentBottomPadding
 import com.example.ui.theme.LocalSkyPalette
 import com.example.weather.astronomy.CompleteMoonSnapshot
 import com.example.weather.astronomy.HorizonVisibilityStatus
@@ -193,12 +194,20 @@ fun MoonDetailScreen(
         SimpleDateFormat(pattern, Locale.getDefault()).apply { timeZone = tz }.format(Date(selectedEpochMillis))
     }
 
+    val bottomClearance = LocalContentBottomPadding.current
+    val selectedDateIso = remember(selectedYear, selectedMonth, selectedDay) {
+        String.format(Locale.US, "%04d-%02d-%02d", selectedYear, selectedMonth + 1, selectedDay)
+    }
+    val cloudHoursForDay = remember(bundle?.hourly, selectedDateIso) {
+        bundle?.hourly?.filter { it.timeIso.startsWith(selectedDateIso) }.orEmpty()
+    }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 820.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Top Navigation Header
@@ -346,15 +355,23 @@ fun MoonDetailScreen(
                             modifier = Modifier.weight(0.85f)
                         )
                     }
+                    if (cloudHoursForDay.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        MoonCloudCoverStrip(
+                            hours = cloudHoursForDay,
+                            selectedMinuteOfDay = scrubbedMinutes.roundToInt(),
+                            use24Hour = prefs.use24HourTime
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = if (vis.usedLiveWeather) {
-                            "Combines calculated lunar orbit (Meeus ephemeris) with live Open-Meteo cloud cover & visibility."
+                            "Combines lunar position with live cloud cover & visibility."
                         } else {
-                            "Based on calculated lunar orbit (Meeus ephemeris). Live cloud data applies to dates within the 7-day forecast."
+                            "Based on lunar position. Hourly cloud cover applies within the forecast window."
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.onSkySecondary.copy(alpha = 0.72f)
+                        color = palette.onSkySecondary.copy(alpha = 0.74f)
                     )
                 }
             }
@@ -400,14 +417,18 @@ fun MoonDetailScreen(
                 }
             }
 
-            // 5. Moonrise & Moonset 24-Hour Altitude Curve Timeline
+            // 5. Moonrise & Moonset 24-Hour Altitude Curve Timeline (interactive scrubbing!)
             item {
                 MoonriseTimelineCard(
                     dayEvents = dayEvents,
                     selectedInstant = inst,
                     selectedHourFraction = scrubbedMinutes / 60.0,
                     timeZone = tz,
-                    use24Hour = prefs.use24HourTime
+                    use24Hour = prefs.use24HourTime,
+                    onHourSelected = { hourFrac ->
+                        isScrubbing = true
+                        scrubbedMinutes = (hourFrac * 60.0).toFloat().coerceIn(0f, 1439f)
+                    }
                 )
             }
 
@@ -591,15 +612,106 @@ fun MoonDetailScreen(
 
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Astronomical dates & local times are calculated mathematically via Meeus / ELP-2000 ephemeris for ${location.name} (${String.format(Locale.US, "%.2f°, %.2f°", location.latitude, location.longitude)}).",
+                            text = "Astronomical dates & local times calculated for ${location.name} (${String.format(Locale.US, "%.2f°, %.2f°", location.latitude, location.longitude)}).",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.onSkySecondary.copy(alpha = 0.70f)
                         )
                     }
                 }
             }
+        }
+    }
+}
 
-            item { Spacer(Modifier.height(18.dp)) }
+@Composable
+private fun MoonCloudCoverStrip(
+    hours: List<com.example.weather.model.HourlyForecastPoint>,
+    selectedMinuteOfDay: Int,
+    use24Hour: Boolean
+) {
+    val palette = LocalSkyPalette.current
+    val sampled = remember(hours) {
+        if (hours.size <= 12) hours
+        else hours.filterIndexed { idx, _ -> idx % 2 == 0 }.take(12)
+    }
+    val selectedHour = (selectedMinuteOfDay / 60).coerceIn(0, 23)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.chipBg)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "HOURLY CLOUD COVER",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = palette.onSkySecondary.copy(alpha = 0.85f)
+            )
+            Text(
+                text = "Lower bars = clearer sky",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.onSkySecondary.copy(alpha = 0.72f)
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            sampled.forEach { pt ->
+                val hr = pt.timeIso.substringAfter("T", "0").substringBefore(":").toIntOrNull() ?: -1
+                val isCurrent = hr == selectedHour || (hr + 1 == selectedHour && hours.size > 12)
+                val coverFrac = (pt.cloudCoverPct / 100f).coerceIn(0.08f, 1f)
+                val barColor = when {
+                    pt.cloudCoverPct <= 20 -> EmeraldGood.copy(alpha = if (isCurrent) 1f else 0.78f)
+                    pt.cloudCoverPct <= 55 -> Color(0xFF60A5FA).copy(alpha = if (isCurrent) 1f else 0.76f)
+                    else -> Color(0xFF94A3B8).copy(alpha = if (isCurrent) 1f else 0.72f)
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.76f)
+                            .height((32.dp * coverFrac).coerceAtLeast(4.dp))
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                            .background(barColor)
+                            .border(
+                                width = if (isCurrent) 1.dp else 0.dp,
+                                color = if (isCurrent) palette.onSkyPrimary else Color.Transparent,
+                                shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)
+                            )
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = hr.takeIf { it >= 0 }?.let {
+                            if (use24Hour) String.format(Locale.US, "%02d", it)
+                            else when {
+                                it == 0 -> "12a"
+                                it < 12 -> "${it}a"
+                                it == 12 -> "12p"
+                                else -> "${it - 12}p"
+                            }
+                        } ?: "",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                        ),
+                        color = if (isCurrent) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.72f),
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

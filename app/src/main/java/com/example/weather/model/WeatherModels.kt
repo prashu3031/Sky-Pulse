@@ -231,7 +231,8 @@ data class RegionalWeatherSample(
     val cloudCoverPct: Int,
     val windSpeedKmh: Double,
     val windDirectionDeg: Int,
-    val pressureHpa: Double
+    val pressureHpa: Double,
+    val windGustsKmh: Double? = null
 )
 
 data class RegionalWeatherGrid(
@@ -475,5 +476,14 @@ object WeatherFormatter {
             diffMin < 24L * 60L -> "${diffMin / 60L}h ago"
             else -> "${diffMin / (24L * 60L)}d ago"
         }
+    }
+
+    fun isDataStale(
+        fetchedAtMillis: Long,
+        nowMillis: Long = System.currentTimeMillis(),
+        maxFreshAgeMs: Long = 30 * 60_000L
+    ): Boolean {
+        if (fetchedAtMillis <= 0L) return true
+        return (nowMillis - fetchedAtMillis) > maxFreshAgeMs
     }
 }

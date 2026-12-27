@@ -3,6 +3,8 @@ package com.example.weather.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalContentBottomPadding
 import com.example.ui.theme.LocalSkyPalette
 import com.example.weather.model.AppThemeMode
 import com.example.weather.model.NotificationPreferences
@@ -111,19 +114,20 @@ fun SettingsScreen(
     val notif = prefs.notifications
     val wp = prefs.widgetPreferences
 
+    val bottomClearance = LocalContentBottomPadding.current
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 820.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 Column {
                     Text(
                         text = "Settings",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = palette.onSkyPrimary
                     )
                     Text(
@@ -314,10 +318,12 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Default Location", style = MaterialTheme.typography.titleSmall, color = palette.onSkyPrimary)
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                uiState.savedLocations.take(4).forEach { city ->
+                                uiState.savedLocations.forEach { city ->
                                     val selected = prefs.defaultLocationId == city.id
                                     Box(
                                         modifier = Modifier
@@ -449,7 +455,9 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Default Widget Location", style = MaterialTheme.typography.titleSmall, color = palette.onSkyPrimary)
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 val followCurrent = wp.defaultLocationId == null
@@ -466,7 +474,7 @@ fun SettingsScreen(
                                 ) {
                                     Text("Active City", style = MaterialTheme.typography.labelSmall, color = palette.onSkyPrimary)
                                 }
-                                uiState.savedLocations.take(3).forEach { city ->
+                                uiState.savedLocations.forEach { city ->
                                     val selected = wp.defaultLocationId == city.id
                                     Box(
                                         modifier = Modifier
@@ -708,14 +716,72 @@ fun SettingsScreen(
                 }
             }
 
-            // Data Provider & Cache Controls
+            // Data Sources Reference (single place for all weather, radar, map & astronomy sources)
             item {
-                WeatherGlassCard(title = "Weather Data & Cache", titleIcon = Icons.Rounded.Public) {
+                WeatherGlassCard(
+                    title = "Data Sources",
+                    titleIcon = Icons.Rounded.Public,
+                    modifier = Modifier.testTag("settings_data_sources_card")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Reference list of data providers used across the app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.onSkySecondary.copy(alpha = 0.80f)
+                        )
+                        DataSourceRow(
+                            category = "Weather & Forecast",
+                            source = "Open-Meteo",
+                            detail = "Current conditions, hourly & 10-day forecasts, wind, UV, and regional map grids"
+                        )
+                        HorizontalDivider(color = palette.divider)
+                        DataSourceRow(
+                            category = "Air Quality",
+                            source = "Open-Meteo Air Quality",
+                            detail = "US AQI index and pollutant concentrations"
+                        )
+                        HorizontalDivider(color = palette.divider)
+                        DataSourceRow(
+                            category = "Alerts & Station Observations",
+                            source = "NOAA / National Weather Service",
+                            detail = "Official US severe alerts and nearby station observations"
+                        )
+                        HorizontalDivider(color = palette.divider)
+                        DataSourceRow(
+                            category = "Live Precipitation Radar",
+                            source = "RainViewer",
+                            detail = "Composite Doppler radar mosaic and playback timeline"
+                        )
+                        HorizontalDivider(color = palette.divider)
+                        DataSourceRow(
+                            category = "City Search & Geocoding",
+                            source = "Open-Meteo Geocoding",
+                            detail = "Location lookup, coordinates, and timezones"
+                        )
+                        HorizontalDivider(color = palette.divider)
+                        DataSourceRow(
+                            category = "Map Tiles",
+                            source = "OpenStreetMap",
+                            detail = "Base cartography for the interactive radar map"
+                        )
+                        HorizontalDivider(color = palette.divider)
+                        DataSourceRow(
+                            category = "Moon & Astronomy",
+                            source = "Meeus / ELP-2000 Ephemeris",
+                            detail = "On-device lunar phase, illumination, rise/set, and eclipse calculations"
+                        )
+                    }
+                }
+            }
+
+            // Cache Controls
+            item {
+                WeatherGlassCard(title = "Cache", titleIcon = Icons.Rounded.DeleteSweep) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Live Forecast & AQI: Open-Meteo • Radar: RainViewer • Alerts: NOAA/NWS + Live Model",
+                            text = "Clear locally cached weather and radar data to force a fresh refresh.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.onSkySecondary.copy(alpha = 0.85f)
+                            color = palette.onSkySecondary.copy(alpha = 0.82f)
                         )
                         Row(
                             modifier = Modifier
@@ -733,9 +799,42 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            item { Spacer(Modifier.height(16.dp)) }
         }
+    }
+}
+
+@Composable
+private fun DataSourceRow(
+    category: String,
+    source: String,
+    detail: String
+) {
+    val palette = LocalSkyPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = category,
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.onSkyPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = source,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.onSkySecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.onSkySecondary.copy(alpha = 0.76f)
+        )
     }
 }
 

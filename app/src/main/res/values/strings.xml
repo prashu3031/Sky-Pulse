@@ -8,9 +8,9 @@
     <string name="nav_settings">Settings</string>
     <string name="current_location">Current Location</string>
     <string name="refresh_weather">Refresh weather</string>
-    <string name="search_cities_placeholder">Search city worldwide…</string>
+    <string name="search_cities_placeholder">Search any city…</string>
     <string name="last_updated_prefix">Updated</string>
-    <string name="live_observation">LIVE OBSERVATION</string>
+    <string name="live_observation">LIVE</string>
     <string name="forecast_badge">FORECAST</string>
     <string name="retry">Retry</string>
     <string name="widget_label_compact">SkyPulse Weather (2×1)</string>

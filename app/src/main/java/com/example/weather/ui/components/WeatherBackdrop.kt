@@ -23,7 +23,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -31,12 +34,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import android.graphics.Bitmap
 import com.example.R
 import com.example.ui.theme.LocalSkyPalette
 import com.example.ui.theme.ResolvedThemeStyle
 import com.example.weather.model.SkyMood
 import kotlin.math.PI
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -64,81 +71,81 @@ private fun skyVisualConfigFor(skyMood: SkyMood): SkyVisualConfig = when (skyMoo
         baseRes = R.drawable.img_sky_sunny_1798050381608,
         driftingCloudRes = null,
         driftingCloudAlpha = 0f,
-        baseDriftFraction = 0.022f,
-        baseZoom = 1.08f
+        baseDriftFraction = 0.032f,
+        baseZoom = 1.09f
     )
     SkyMood.PARTLY_CLOUDY -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_sunny_1798050381608,
         driftingCloudRes = R.drawable.img_sky_cloudy_1798050382602,
-        driftingCloudAlpha = 0.34f,
-        baseDriftFraction = 0.026f,
-        baseZoom = 1.08f,
-        cloudSecondsPerScreen = 38f
+        driftingCloudAlpha = 0.44f,
+        baseDriftFraction = 0.036f,
+        baseZoom = 1.09f,
+        cloudSecondsPerScreen = 20f
     )
     SkyMood.CLOUDY -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_cloudy_1798050382602,
         driftingCloudRes = R.drawable.img_sky_cloudy_1798050382602,
-        driftingCloudAlpha = 0.44f,
-        baseDriftFraction = 0.032f,
-        baseZoom = 1.10f,
-        cloudSecondsPerScreen = 34f
+        driftingCloudAlpha = 0.56f,
+        baseDriftFraction = 0.042f,
+        baseZoom = 1.11f,
+        cloudSecondsPerScreen = 18f
     )
     SkyMood.RAINY -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_rain_storm_1798050382314,
         driftingCloudRes = R.drawable.img_sky_rain_storm_1798050382314,
-        driftingCloudAlpha = 0.36f,
-        baseDriftFraction = 0.032f,
-        baseZoom = 1.10f,
-        cloudSecondsPerScreen = 28f
+        driftingCloudAlpha = 0.52f,
+        baseDriftFraction = 0.042f,
+        baseZoom = 1.11f,
+        cloudSecondsPerScreen = 16f
     )
     SkyMood.STORMY -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_rain_storm_1798050382314,
         driftingCloudRes = R.drawable.img_sky_rain_storm_1798050382314,
-        driftingCloudAlpha = 0.42f,
-        baseDriftFraction = 0.036f,
-        baseZoom = 1.12f,
-        cloudSecondsPerScreen = 22f
+        driftingCloudAlpha = 0.58f,
+        baseDriftFraction = 0.048f,
+        baseZoom = 1.13f,
+        cloudSecondsPerScreen = 13f
     )
     SkyMood.CLEAR_NIGHT -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_night_1798050380427,
         driftingCloudRes = null,
         driftingCloudAlpha = 0f,
-        baseDriftFraction = 0.016f,
-        baseZoom = 1.06f
+        baseDriftFraction = 0.022f,
+        baseZoom = 1.07f
     )
     SkyMood.SUNRISE -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_sunset_1798050382692,
         flipBaseHorizontally = true,
         driftingCloudRes = R.drawable.img_sky_cloudy_1798050382602,
-        driftingCloudAlpha = 0.14f,
-        baseDriftFraction = 0.022f,
-        baseZoom = 1.08f,
-        cloudSecondsPerScreen = 42f
+        driftingCloudAlpha = 0.22f,
+        baseDriftFraction = 0.030f,
+        baseZoom = 1.09f,
+        cloudSecondsPerScreen = 24f
     )
     SkyMood.SUNSET -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_sunset_1798050382692,
         flipBaseHorizontally = false,
         driftingCloudRes = R.drawable.img_sky_cloudy_1798050382602,
-        driftingCloudAlpha = 0.14f,
-        baseDriftFraction = 0.022f,
-        baseZoom = 1.08f,
-        cloudSecondsPerScreen = 42f
+        driftingCloudAlpha = 0.22f,
+        baseDriftFraction = 0.030f,
+        baseZoom = 1.09f,
+        cloudSecondsPerScreen = 24f
     )
     SkyMood.SNOWY -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_cloudy_1798050382602,
         driftingCloudRes = R.drawable.img_sky_cloudy_1798050382602,
-        driftingCloudAlpha = 0.30f,
-        baseDriftFraction = 0.026f,
-        baseZoom = 1.10f,
-        cloudSecondsPerScreen = 40f
+        driftingCloudAlpha = 0.44f,
+        baseDriftFraction = 0.034f,
+        baseZoom = 1.11f,
+        cloudSecondsPerScreen = 22f
     )
     SkyMood.FOGGY -> SkyVisualConfig(
         baseRes = R.drawable.img_sky_cloudy_1798050382602,
         driftingCloudRes = R.drawable.img_sky_cloudy_1798050382602,
-        driftingCloudAlpha = 0.46f,
-        baseDriftFraction = 0.028f,
+        driftingCloudAlpha = 0.56f,
+        baseDriftFraction = 0.036f,
         baseZoom = 1.12f,
-        cloudSecondsPerScreen = 44f
+        cloudSecondsPerScreen = 24f
     )
 }
 
@@ -148,6 +155,7 @@ fun DynamicWeatherBackdrop(
     temperatureC: Double? = null,
     weatherCode: Int? = null,
     precipitationMm: Double? = null,
+    windSpeedKmh: Double? = null,
     animationsActive: Boolean = true,
     subtleMode: Boolean = false,
     modifier: Modifier = Modifier
@@ -157,6 +165,7 @@ fun DynamicWeatherBackdrop(
     val midColor by animateColorAsState(palette.middle, tween(600), label = "sky_mid")
     val botColor by animateColorAsState(palette.bottom, tween(600), label = "sky_bot")
 
+    val windMultiplier = ((windSpeedKmh ?: 12.0) / 14.0).toFloat().coerceIn(0.55f, 2.6f)
     val shouldAnimate = animationsActive && !subtleMode
 
     // Monotonic elapsed clock stored as FloatState and ONLY read inside graphicsLayer / Canvas draw lambdas.
@@ -191,6 +200,11 @@ fun DynamicWeatherBackdrop(
             ParticleSeed(h1, h2, h3, loopMult, h4, h5)
         }
     }
+
+    // Two pre-rendered organic domain-warped fBm cloud vapor sprites (built once, GPU-blitted at 120Hz)
+    val cloudSpriteBrightA = remember { buildOrganicCloudSprite(seed = 11, tintR = 255, tintG = 255, tintB = 255) }
+    val cloudSpriteBrightB = remember { buildOrganicCloudSprite(seed = 47, tintR = 244, tintG = 249, tintB = 255) }
+    val cloudSpriteStorm = remember { buildOrganicCloudSprite(seed = 83, tintR = 198, tintG = 212, tintB = 228) }
 
     val intensityScale = when (palette.style) {
         ResolvedThemeStyle.LIQUID_GLASS -> 1.0f
@@ -255,6 +269,7 @@ fun DynamicWeatherBackdrop(
                 tileWidthPx = tileWidthPx,
                 tileWidthDp = tileWidthDp,
                 viewportHeightDp = viewportHeightDp,
+                windMultiplier = windMultiplier,
                 elapsedState = elapsedState
             )
         }
@@ -308,12 +323,62 @@ fun DynamicWeatherBackdrop(
                 val lightningCycle = (elapsedSeconds / 16f) % 1f
 
                 when (skyMood) {
+                    SkyMood.SUNNY -> {
+                        drawSunRaysAndGlow(elapsedSeconds, intensityScale, isLight)
+                        drawDriftingRealClouds(
+                            spriteA = cloudSpriteBrightA,
+                            spriteB = cloudSpriteBrightB,
+                            elapsedSeconds = elapsedSeconds,
+                            count = 5,
+                            alphaBase = 0.42f * intensityScale,
+                            speedScale = 1.0f * windMultiplier
+                        )
+                    }
+                    SkyMood.PARTLY_CLOUDY -> {
+                        drawDriftingRealClouds(
+                            spriteA = cloudSpriteBrightA,
+                            spriteB = cloudSpriteBrightB,
+                            elapsedSeconds = elapsedSeconds,
+                            count = 7,
+                            alphaBase = 0.56f * intensityScale,
+                            speedScale = 1.15f * windMultiplier
+                        )
+                    }
+                    SkyMood.CLOUDY, SkyMood.SNOWY, SkyMood.FOGGY -> {
+                        drawDriftingRealClouds(
+                            spriteA = cloudSpriteBrightB,
+                            spriteB = cloudSpriteStorm,
+                            elapsedSeconds = elapsedSeconds,
+                            count = 7,
+                            alphaBase = 0.48f * intensityScale,
+                            speedScale = 1.20f * windMultiplier
+                        )
+                    }
+                    SkyMood.SUNRISE, SkyMood.SUNSET -> {
+                        drawDriftingRealClouds(
+                            spriteA = cloudSpriteBrightA,
+                            spriteB = cloudSpriteBrightB,
+                            elapsedSeconds = elapsedSeconds,
+                            count = 5,
+                            alphaBase = 0.34f * intensityScale,
+                            speedScale = 0.90f * windMultiplier
+                        )
+                    }
                     SkyMood.CLEAR_NIGHT -> {
                         if (!isLight) {
                             drawSubtleStarTwinkles(particles, elapsedSeconds, intensityScale)
+                            drawOccasionalShootingStar(elapsedSeconds, intensityScale)
                         }
                     }
                     SkyMood.RAINY -> {
+                        drawDriftingRealClouds(
+                            spriteA = cloudSpriteStorm,
+                            spriteB = cloudSpriteBrightB,
+                            elapsedSeconds = elapsedSeconds,
+                            count = 6,
+                            alphaBase = 0.42f * intensityScale,
+                            speedScale = 1.45f * windMultiplier
+                        )
                         drawRainStreaks(
                             seeds = particles,
                             cycleFast = rainCycle,
@@ -324,6 +389,14 @@ fun DynamicWeatherBackdrop(
                         drawRainRipples(particles, rainCycle, isLight = isLight, alphaScale = intensityScale, heavy = isHeavyRain)
                     }
                     SkyMood.STORMY -> {
+                        drawDriftingRealClouds(
+                            spriteA = cloudSpriteStorm,
+                            spriteB = cloudSpriteStorm,
+                            elapsedSeconds = elapsedSeconds,
+                            count = 7,
+                            alphaBase = 0.48f * intensityScale,
+                            speedScale = 1.80f * windMultiplier
+                        )
                         drawRainStreaks(
                             seeds = particles,
                             cycleFast = rainCycle,
@@ -334,10 +407,9 @@ fun DynamicWeatherBackdrop(
                         drawRainRipples(particles, rainCycle, isLight = isLight, alphaScale = intensityScale, heavy = true)
                         drawCloudLightningGlow(lightningCycle, intensityScale * if (isLight) 0.42f else 0.78f)
                     }
-                    SkyMood.SNOWY -> {
-                        drawSnowflakes(particles, elapsedSeconds, intensityScale * 0.85f, isLight)
-                    }
-                    else -> Unit
+                }
+                if (skyMood == SkyMood.SNOWY) {
+                    drawSnowflakes(particles, elapsedSeconds, intensityScale * 0.85f, isLight)
                 }
             }
 
@@ -359,6 +431,7 @@ private fun SkyPhotoLayer(
     tileWidthPx: Int,
     tileWidthDp: Dp,
     viewportHeightDp: Dp,
+    windMultiplier: Float,
     elapsedState: FloatState
 ) {
     val cfg = remember(mood) { skyVisualConfigFor(mood) }
@@ -385,13 +458,13 @@ private fun SkyPhotoLayer(
                 }
         )
 
-        // Seamless infinitely scrolling mirrored cloud deck — zero seam line, zero recomposition
+        // Seamless infinitely scrolling mirrored cloud deck — speed driven by live wind speed
         val cloudRes = cfg.driftingCloudRes
         if (cloudRes != null && cfg.driftingCloudAlpha > 0f) {
             val cloudPainter = painterResource(id = cloudRes)
             val tileW = tileWidthPx.toFloat()
             val period = 2f * tileW
-            val pxPerSecond = tileW / cfg.cloudSecondsPerScreen
+            val pxPerSecond = (tileW / cfg.cloudSecondsPerScreen) * windMultiplier
             val baseCloudAlpha = if (mood == SkyMood.CLOUDY && weatherCode == 3) 0.50f else cfg.driftingCloudAlpha
             val effectiveAlpha = baseCloudAlpha * if (subtleMode) 0.55f else 1f
 
@@ -407,8 +480,9 @@ private fun SkyPhotoLayer(
                             val scrollOffset = (elapsedState.floatValue * pxPerSecond) % period
                             val baseOffsetPx = (-scrollOffset).roundToInt().toFloat()
                             translationX = baseOffsetPx + (tileIdx * tileW)
+                            translationY = -tileW * 0.04f
                             scaleX = if (isMirrored) -1f else 1f
-                            scaleY = 1.06f
+                            scaleY = 1.16f
                             alpha = effectiveAlpha
                         }
                 )
@@ -417,15 +491,144 @@ private fun SkyPhotoLayer(
     }
 }
 
+private fun DrawScope.drawSunRaysAndGlow(
+    elapsedSeconds: Float,
+    scale: Float,
+    isLight: Boolean
+) {
+    val w = size.width
+    val h = size.height
+
+    // Track the exact sun position inside img_sky_sunny_1798050381608.jpg (x=0.935, y=0.240)
+    // matching the base photo's live zoom & drift so the glow stays locked to the real sun.
+    val zoom = 1.09f + 0.022f * sin(elapsedSeconds * 0.21f)
+    val driftX = sin(elapsedSeconds * 0.17f) * w * 0.028f
+    val driftY = -sin(elapsedSeconds * 0.13f) * w * 0.011f
+    val sunX = w * 0.5f + (0.935f - 0.5f) * w * zoom + driftX
+    val sunY = h * 0.5f + (0.240f - 0.5f) * h * zoom + driftY
+    val origin = Offset(sunX, sunY)
+
+    val pulse = 0.80f + 0.20f * sin(elapsedSeconds * 0.48f)
+    val glowColor = if (isLight) Color(0xFFFFF5D1) else Color(0xFFFFF0C2)
+    val rayScale = scale * (if (isLight) 0.55f else 0.85f) * pulse
+
+    // 1. Ultra-soft breathing atmospheric halo centered on the actual sun
+    val haloRadius = size.maxDimension * 0.42f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.18f * rayScale),
+                glowColor.copy(alpha = 0.10f * rayScale),
+                Color.Transparent
+            ),
+            center = origin,
+            radius = haloRadius
+        ),
+        radius = haloRadius,
+        center = origin
+    )
+
+    // 2. Subtle natural radial starburst rays fanning outward from the sun (no hard vertical edges)
+    val rayAnglesDeg = floatArrayOf(132f, 152f, 174f, 198f, 218f)
+    val rayLength = size.maxDimension * 0.58f
+    for (i in rayAnglesDeg.indices) {
+        val shimmer = 0.5f + 0.5f * sin(elapsedSeconds * (0.36f + i * 0.09f) + i * 1.3f)
+        val swayDeg = sin(elapsedSeconds * 0.18f + i * 0.85f) * 2.2f
+        val angleRad = (rayAnglesDeg[i] + swayDeg) * (PI.toFloat() / 180f)
+        val halfSpreadRad = (0.045f + (i % 2) * 0.018f)
+        val alpha = (0.022f + shimmer * 0.030f) * rayScale
+
+        val tipX1 = sunX + kotlin.math.cos(angleRad - halfSpreadRad) * rayLength
+        val tipY1 = sunY + sin(angleRad - halfSpreadRad) * rayLength
+        val tipX2 = sunX + kotlin.math.cos(angleRad + halfSpreadRad) * rayLength
+        val tipY2 = sunY + sin(angleRad + halfSpreadRad) * rayLength
+        val midX = (tipX1 + tipX2) * 0.5f
+        val midY = (tipY1 + tipY2) * 0.5f
+
+        val rayPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(sunX, sunY)
+            lineTo(tipX1, tipY1)
+            lineTo(tipX2, tipY2)
+            close()
+        }
+        drawPath(
+            path = rayPath,
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to glowColor.copy(alpha = alpha * 1.35f),
+                    0.42f to glowColor.copy(alpha = alpha * 0.50f),
+                    1.0f to Color.Transparent
+                ),
+                center = origin,
+                radius = rayLength
+            )
+        )
+        // Extra soft center core streak along each ray
+        drawLine(
+            brush = Brush.linearGradient(
+                colors = listOf(glowColor.copy(alpha = alpha * 0.70f), Color.Transparent),
+                start = origin,
+                end = Offset(midX, midY)
+            ),
+            start = origin,
+            end = Offset(midX, midY),
+            strokeWidth = 6f * density,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
 private fun DrawScope.drawSubtleStarTwinkles(seeds: List<ParticleSeed>, elapsedSeconds: Float, scale: Float) {
-    for (i in 0 until seeds.size.coerceAtMost(32)) {
+    for (i in 0 until seeds.size.coerceAtMost(36)) {
         val s = seeds[i]
-        val twinkle = (0.18f + 0.65f * (0.5f + 0.5f * sin(elapsedSeconds * (0.85f * s.speed) + s.phase))) * scale
+        val twinkle = (0.22f + 0.70f * (0.5f + 0.5f * sin(elapsedSeconds * (0.95f * s.speed) + s.phase))) * scale
         val x = s.xFrac * size.width
         val y = s.yFrac * size.height * 0.62f
-        val r = 0.7f + s.scale * 1.1f
-        drawCircle(color = Color(0xFFF2F7FF).copy(alpha = twinkle * 0.75f), radius = r, center = Offset(x, y))
+        val r = 0.8f + s.scale * 1.15f
+        drawCircle(color = Color(0xFFF2F7FF).copy(alpha = twinkle * 0.82f), radius = r, center = Offset(x, y))
     }
+}
+
+private fun DrawScope.drawOccasionalShootingStar(elapsedSeconds: Float, scale: Float) {
+    val cycle = elapsedSeconds % 11.5f
+    if (cycle > 1.05f) return
+    val p = (cycle / 1.05f).coerceIn(0f, 1f)
+    val fade = sin(p * PI.toFloat()).coerceIn(0f, 1f)
+    val alternate = ((elapsedSeconds / 11.5f).toInt() % 2) == 0
+
+    val startX = if (alternate) size.width * 0.82f else size.width * 0.64f
+    val startY = if (alternate) size.height * 0.11f else size.height * 0.17f
+    val travelX = -size.width * 0.48f
+    val travelY = size.height * 0.18f
+
+    val headX = startX + travelX * p
+    val headY = startY + travelY * p
+    val tailFrac = 0.24f
+    val tailX = headX - travelX * tailFrac
+    val tailY = headY - travelY * tailFrac
+
+    val head = Offset(headX, headY)
+    val tail = Offset(tailX, tailY)
+    drawLine(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color(0xFFBDE0FE).copy(alpha = 0.45f * fade * scale),
+                Color.White.copy(alpha = 0.90f * fade * scale)
+            ),
+            start = tail,
+            end = head
+        ),
+        start = tail,
+        end = head,
+        strokeWidth = 2.0f * density,
+        cap = StrokeCap.Round
+    )
+    drawCircle(
+        color = Color.White.copy(alpha = 0.92f * fade * scale),
+        radius = 2.2f * density,
+        center = head
+    )
 }
 
 private fun DrawScope.drawColdFrostShimmer(
@@ -505,9 +708,9 @@ private fun DrawScope.drawRainStreaks(
             (0.7f + s.scale * 0.35f) * dp
         }
         val alpha = if (isForeground) {
-            ((0.18f + s.scale * 0.12f) * alphaScale).coerceAtMost(0.32f)
+            ((0.26f + s.scale * 0.15f) * alphaScale).coerceAtMost(0.42f)
         } else {
-            ((0.10f + s.scale * 0.08f) * alphaScale).coerceAtMost(0.20f)
+            ((0.15f + s.scale * 0.10f) * alphaScale).coerceAtMost(0.26f)
         }
 
         val startPt = Offset(x, y)
@@ -613,6 +816,116 @@ private fun DrawScope.drawSnowflakes(
             color = color.copy(alpha = alpha),
             radius = radius,
             center = Offset(x, y)
+        )
+    }
+}
+
+// Fast deterministic value noise for organic domain-warped fBm cloud vapor sprites (zero circle look)
+private fun backdropHash2d(ix: Int, iy: Int, seed: Int): Float {
+    var n = ix * 374761393 + iy * 668265263 + seed * 1442695041
+    n = (n xor (n ushr 13)) * 1274126177
+    n = n xor (n ushr 16)
+    return (n and 0x7FFFFFFF).toFloat() / 2147483647f
+}
+
+private fun backdropValueNoise(x: Float, y: Float, seed: Int): Float {
+    val ix = floor(x).toInt()
+    val iy = floor(y).toInt()
+    val fx = x - ix
+    val fy = y - iy
+    val ux = fx * fx * (3f - 2f * fx)
+    val uy = fy * fy * (3f - 2f * fy)
+    val a = backdropHash2d(ix, iy, seed)
+    val b = backdropHash2d(ix + 1, iy, seed)
+    val c = backdropHash2d(ix, iy + 1, seed)
+    val d = backdropHash2d(ix + 1, iy + 1, seed)
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+}
+
+private fun backdropFbm(x: Float, y: Float, seed: Int): Float {
+    var amp = 0.52f
+    var freq = 1f
+    var sum = 0f
+    var norm = 0f
+    for (oct in 0 until 4) {
+        sum += backdropValueNoise(x * freq, y * freq, seed + oct * 19) * amp
+        norm += amp
+        freq *= 2.08f
+        amp *= 0.48f
+    }
+    return ((sum / norm - 0.28f) / 0.44f).coerceIn(0f, 1f)
+}
+
+private fun buildOrganicCloudSprite(seed: Int, tintR: Int, tintG: Int, tintB: Int): ImageBitmap {
+    val bw = 160
+    val bh = 84
+    val pixels = IntArray(bw * bh)
+    for (y in 0 until bh) {
+        val v = y.toFloat() / (bh - 1)
+        // Flat soft base + billowing feathered top envelope
+        val envY = (sin(v * PI.toFloat()).coerceIn(0f, 1f)) * (0.65f + 0.35f * (1f - v))
+        for (x in 0 until bw) {
+            val u = x.toFloat() / (bw - 1)
+            val envX = sin(u * PI.toFloat()).coerceIn(0f, 1f)
+            val env = envX * envX * envY
+
+            val nx = u * 3.8f + seed * 0.13f
+            val ny = v * 2.1f + seed * 0.07f
+            val warpX = (backdropValueNoise(nx * 0.9f, ny * 0.9f, seed + 3) - 0.5f) * 1.1f
+            val warpY = (backdropValueNoise(nx * 0.9f + 4.1f, ny * 0.9f + 2.7f, seed + 7) - 0.5f) * 0.8f
+            val n = backdropFbm(nx + warpX, ny + warpY, seed)
+
+            val raw = (n * env * 1.48f - 0.20f).coerceIn(0f, 1f)
+            val density = raw * raw * (3f - 2f * raw)
+            val alpha = (density * 230f).roundToInt().coerceIn(0, 230)
+            if (alpha == 0) {
+                pixels[y * bw + x] = 0
+            } else {
+                // Bright sunlit crown, soft cool-blue underside shading
+                val shade = (0.74f + 0.26f * (1f - v) + (n - 0.5f) * 0.20f).coerceIn(0.62f, 1.0f)
+                val r = (tintR * shade).roundToInt().coerceIn(0, 255)
+                val g = (tintG * (shade * 0.985f + 0.015f)).roundToInt().coerceIn(0, 255)
+                val b = (tintB * (shade * 0.94f + 0.06f)).roundToInt().coerceIn(0, 255)
+                pixels[y * bw + x] = (alpha shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+    }
+    return Bitmap.createBitmap(pixels, bw, bh, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+private fun DrawScope.drawDriftingRealClouds(
+    spriteA: ImageBitmap,
+    spriteB: ImageBitmap,
+    elapsedSeconds: Float,
+    count: Int,
+    alphaBase: Float,
+    speedScale: Float
+) {
+    val w = size.width
+    val h = size.height
+    val bandsY = floatArrayOf(0.06f, 0.16f, 0.27f, 0.11f, 0.36f, 0.21f, 0.44f)
+    val widthFracs = floatArrayOf(0.62f, 0.78f, 0.56f, 0.68f, 0.84f, 0.52f, 0.72f)
+    val speeds = floatArrayOf(18f, 12f, 24f, 15f, 11f, 21f, 14f)
+    val startPhases = floatArrayOf(0.08f, 0.54f, 0.31f, 0.78f, 0.20f, 0.66f, 0.43f)
+    val safeCount = count.coerceAtMost(bandsY.size)
+
+    for (i in 0 until safeCount) {
+        val cw = (w * widthFracs[i]).roundToInt().coerceAtLeast(1)
+        val ch = (cw * 0.50f).roundToInt().coerceAtLeast(1)
+        val span = w + cw * 1.15f
+        val pxPerSec = speeds[i] * density * speedScale
+        val rawX = ((startPhases[i] * span) + elapsedSeconds * pxPerSec) % span
+        val drawX = (rawX - cw * 1.07f).roundToInt()
+        val drawY = (h * bandsY[i] - ch * 0.30f).roundToInt()
+        val sprite = if (i % 2 == 0) spriteA else spriteB
+        val depthAlpha = (alphaBase * (0.72f + (i % 3) * 0.14f)).coerceIn(0f, 0.85f)
+
+        drawImage(
+            image = sprite,
+            dstOffset = IntOffset(drawX, drawY),
+            dstSize = IntSize(cw, ch),
+            alpha = depthAlpha,
+            filterQuality = FilterQuality.Medium
         )
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.example.weather.model.AppThemeMode
 import com.example.weather.model.SkyMood
 
@@ -52,6 +53,8 @@ private val SkyLightColorScheme = lightColorScheme(
 val LocalSkyPalette = staticCompositionLocalOf {
     skyPaletteFor(SkyMood.SUNNY, ResolvedThemeStyle.LIQUID_GLASS)
 }
+
+val LocalContentBottomPadding = staticCompositionLocalOf { 16.dp }
 
 @Composable
 fun SkyPulseTheme(

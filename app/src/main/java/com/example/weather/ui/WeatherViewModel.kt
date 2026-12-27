@@ -57,7 +57,6 @@ data class WeatherUiState(
     val radarError: String? = null,
     val selectedRadarLayer: RadarLayer = RadarLayer.PRECIPITATION,
     val radarFrameIndex: Int = 0,
-    val isRadarPlaying: Boolean = false,
     val searchQuery: String = "",
     val searchResults: List<CityLocation> = emptyList(),
     val isSearching: Boolean = false,
@@ -101,7 +100,6 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<WeatherUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
-    private var radarPlayJob: Job? = null
     private var autoRefreshJob: Job? = null
     private var lastScheduledWidgetInterval: Int? = null
     private var lastResumeWidgetRefreshMillis: Long = 0L
@@ -566,7 +564,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     val latestPastIdx = timeline.frames.indexOfLast { !it.isForecast }
                         .takeIf { it >= 0 } ?: (timeline.frames.lastIndex.coerceAtLeast(0))
                     val errorNote = when {
-                        timeline.frames.isEmpty() -> "No radar frames are currently available from RainViewer."
+                        timeline.frames.isEmpty() -> "No radar frames are currently available."
                         timeline.isFromCache -> "Live radar unavailable — showing cached frames."
                         else -> null
                     }
@@ -599,25 +597,6 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         val count = _uiState.value.radarTimeline?.frames?.size ?: return
         if (count == 0) return
         _uiState.update { it.copy(radarFrameIndex = index.coerceIn(0, count - 1)) }
-    }
-
-    fun toggleRadarPlayback() {
-        val shouldPlay = !_uiState.value.isRadarPlaying
-        _uiState.update { it.copy(isRadarPlaying = shouldPlay) }
-        radarPlayJob?.cancel()
-        if (shouldPlay) {
-            radarPlayJob = viewModelScope.launch {
-                while (isActive && _uiState.value.isRadarPlaying) {
-                    delay(750)
-                    val frames = _uiState.value.radarTimeline?.frames.orEmpty()
-                    if (frames.isNotEmpty()) {
-                        _uiState.update { st ->
-                            st.copy(radarFrameIndex = (st.radarFrameIndex + 1) % frames.size)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     // ================= SETTINGS & NATIVE WIDGET SYNC =================

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
@@ -31,17 +32,21 @@ import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,9 +55,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalContentBottomPadding
 import com.example.ui.theme.LocalSkyPalette
 import com.example.weather.model.WeatherFormatter
 import com.example.weather.ui.WeatherUiState
+import com.example.weather.ui.components.GlassActionPill
 import com.example.weather.ui.components.InteractiveHourlyChart
 import com.example.weather.ui.components.TemperatureRangeBar
 import com.example.weather.ui.components.WeatherConditionIcon
@@ -62,6 +69,7 @@ import com.example.weather.ui.haptics.LocalSkyPulseHaptics
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ForecastScreen(
     uiState: WeatherUiState,
@@ -80,31 +88,49 @@ fun ForecastScreen(
             return@Box
         }
 
+        val nowMillis by produceState(initialValue = System.currentTimeMillis(), bundle.fetchedAtMillis) {
+            while (true) {
+                delay(60_000L)
+                value = System.currentTimeMillis()
+            }
+        }
         val globalMin = remember(bundle.daily) { bundle.daily.minOfOrNull { it.tempMinC } ?: bundle.current.todayLowC }
         val globalMax = remember(bundle.daily) { bundle.daily.maxOfOrNull { it.tempMaxC } ?: bundle.current.todayHighC }
         var expandedDayIso by remember(bundle.location.id) { mutableStateOf<String?>(bundle.daily.firstOrNull()?.dateIso) }
 
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
+        val bottomClearance = LocalContentBottomPadding.current
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 820.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .widthIn(max = 820.dp)
+                .align(Alignment.TopCenter),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomClearance),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header
+            // Header aligned with Home/Radar/Locations glass top bar
             item {
-                val freshLabel = if (bundle.isFromCache) "Cached" else "Live"
-                val ageLabel = WeatherFormatter.formatAgeShort(bundle.fetchedAtMillis)
-                Column {
+                val isStale = WeatherFormatter.isDataStale(bundle.fetchedAtMillis, nowMillis)
+                val freshLabel = when {
+                    bundle.isFromCache -> "Cached"
+                    isStale -> "Stale"
+                    else -> "Live"
+                }
+                val ageLabel = WeatherFormatter.formatAgeShort(bundle.fetchedAtMillis, nowMillis)
+                val dotColor = if (bundle.isFromCache || isStale) Color(0xFFF59E0B) else Color(0xFF34D399)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "${bundle.location.name} Forecast",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = palette.onSkyPrimary
                     )
-                    Text(
-                        text = "48h curves & 10-day outlook • ${bundle.providerName} ($freshLabel • $ageLabel)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.onSkySecondary.copy(alpha = 0.82f)
+                    GlassActionPill(
+                        text = "$freshLabel • Updated $ageLabel",
+                        leadingDotColor = dotColor
                     )
                 }
             }
@@ -365,8 +391,7 @@ fun ForecastScreen(
                     }
                 }
             }
-
-            item { Spacer(Modifier.height(16.dp)) }
+        }
         }
     }
 }

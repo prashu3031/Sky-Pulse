@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Umbrella
@@ -37,16 +38,22 @@ import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +65,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CoralAlert
+import com.example.ui.theme.EmeraldGood
+import com.example.ui.theme.LocalContentBottomPadding
 import com.example.ui.theme.LocalSkyPalette
 import com.example.weather.astronomy.CompleteMoonSnapshot
 import com.example.weather.model.AlertSeverity
@@ -139,6 +148,7 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DashboardContent(
     bundle: WeatherBundle,
@@ -155,15 +165,27 @@ private fun DashboardContent(
     onOpenMoonDetail: () -> Unit
 ) {
     val palette = LocalSkyPalette.current
+    val bottomClearance = LocalContentBottomPadding.current
     val haptics = LocalSkyPulseHaptics.current
     val cur = bundle.current
     var forecastMode by remember { mutableStateOf(ForecastViewMode.CONDITIONS) }
+    var showSolarSheet by remember { mutableStateOf(false) }
 
-    val updatedText = remember(bundle.fetchedAtMillis, prefs.use24HourTime, bundle.isFromCache) {
-        val pattern = if (prefs.use24HourTime) "HH:mm" else "h:mm a"
-        val time = SimpleDateFormat(pattern, Locale.getDefault()).format(Date(bundle.fetchedAtMillis))
-        val source = if (bundle.isFromCache) "Cached • $time" else "Live • $time"
-        source
+    val nowMillis by produceState(initialValue = System.currentTimeMillis(), bundle.fetchedAtMillis) {
+        while (true) {
+            delay(60_000L)
+            value = System.currentTimeMillis()
+        }
+    }
+    val isStaleOrCached = bundle.isFromCache || WeatherFormatter.isDataStale(bundle.fetchedAtMillis, nowMillis)
+    val updatedText = remember(bundle.fetchedAtMillis, nowMillis, bundle.isFromCache) {
+        val age = WeatherFormatter.formatAgeShort(bundle.fetchedAtMillis, nowMillis)
+        val status = when {
+            bundle.isFromCache -> "Cached"
+            WeatherFormatter.isDataStale(bundle.fetchedAtMillis, nowMillis) -> "Stale"
+            else -> "Live"
+        }
+        "$status • Updated $age"
     }
 
     val localDateDisplay = remember(cur.observationTimeIso, prefs.use24HourTime) {
@@ -176,11 +198,22 @@ private fun DashboardContent(
         "$parsed • $timePart"
     }
 
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize()
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .widthIn(max = 820.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            .widthIn(max = 820.dp)
+            .align(Alignment.TopCenter),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 10.dp,
+            bottom = bottomClearance
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. Top utility bar: GPS pill + Last updated + Refresh
@@ -192,8 +225,9 @@ private fun DashboardContent(
             ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(CircleShape)
                         .background(palette.chipBg)
+                        .border(0.9.dp, palette.cardBorder, CircleShape)
                         .clickable(onClick = onNavigateToLocations)
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                         .testTag("home_city_switcher"),
@@ -204,7 +238,7 @@ private fun DashboardContent(
                         Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(if (bundle.isFromCache) AmberWarning else Color(0xFF34D399))
+                            .background(if (isStaleOrCached) AmberWarning else Color(0xFF34D399))
                     )
                     Text(
                         text = updatedText,
@@ -395,16 +429,9 @@ private fun DashboardContent(
                 Spacer(Modifier.height(3.dp))
 
                 Text(
-                    text = if (
-                        bundle.providerName.contains("NOAA", ignoreCase = true) ||
-                        bundle.providerName.contains("Radar", ignoreCase = true)
-                    ) {
-                        "$localDateDisplay • ${bundle.providerName}"
-                    } else {
-                        "$localDateDisplay • ${bundle.providerName} Live Model"
-                    },
+                    text = localDateDisplay,
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.onSkySecondary.copy(alpha = 0.80f),
+                    color = palette.onSkySecondary.copy(alpha = 0.84f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -452,7 +479,7 @@ private fun DashboardContent(
                 val badgeLabel = if (alert.isOfficialAlert) {
                     "OFFICIAL • ${alert.severity.name}"
                 } else {
-                    "MODEL ADVISORY"
+                    "ADVISORY"
                 }
                 WeatherGlassCard(
                     title = alert.title,
@@ -485,12 +512,6 @@ private fun DashboardContent(
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Source: ${alert.source}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.onSkySecondary.copy(alpha = 0.78f)
-                    )
                 }
             }
         }
@@ -502,43 +523,49 @@ private fun DashboardContent(
                     title = "Smart Weather Insights",
                     titleIcon = Icons.Rounded.Lightbulb
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        bundle.insights.take(3).forEachIndexed { idx, insight ->
-                            val icon = when (insight.category) {
-                                InsightCategory.RAIN -> Icons.Rounded.Umbrella
-                                InsightCategory.UV -> Icons.Rounded.WbSunny
-                                InsightCategory.WIND -> Icons.Rounded.Air
-                                InsightCategory.TEMP_DROP -> Icons.Rounded.DeviceThermostat
-                                InsightCategory.AQI -> Icons.Rounded.Grain
-                                else -> Icons.Rounded.Lightbulb
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val insights = bundle.insights.take(3)
+                        insights.forEachIndexed { idx, insight ->
+                            val (icon, tint) = when (insight.category) {
+                                InsightCategory.RAIN -> Icons.Rounded.Umbrella to Color(0xFF38BDF8)
+                                InsightCategory.UV -> Icons.Rounded.WbSunny to Color(0xFFFBBF24)
+                                InsightCategory.WIND -> Icons.Rounded.Air to Color(0xFF2DD4BF)
+                                InsightCategory.TEMP_DROP -> Icons.Rounded.DeviceThermostat to AmberWarning
+                                InsightCategory.AQI -> Icons.Rounded.Grain to EmeraldGood
+                                else -> Icons.Rounded.Lightbulb to palette.accent
                             }
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(palette.chipBg),
+                                        .background(tint.copy(alpha = if (palette.isLightSurface) 0.16f else 0.20f))
+                                        .border(0.8.dp, tint.copy(alpha = 0.35f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(icon, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
                                         text = insight.title,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = palette.onSkyPrimary
                                     )
                                     Text(
                                         text = insight.detail,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = palette.onSkySecondary.copy(alpha = 0.86f)
+                                        color = palette.onSkySecondary.copy(alpha = 0.88f)
                                     )
                                 }
                             }
-                            if (idx < bundle.insights.take(3).lastIndex) {
+                            if (idx < insights.lastIndex) {
                                 HorizontalDivider(color = palette.divider)
                             }
                         }
@@ -656,9 +683,22 @@ private fun DashboardContent(
                     WeatherGlassCard(
                         title = "Sunrise & Sunset",
                         titleIcon = Icons.Rounded.WbTwilight,
+                        trailingHeader = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open detailed solar path",
+                                tint = palette.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        onClick = {
+                            haptics.confirm()
+                            showSolarSheet = true
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(tileHeight)
+                            .testTag("home_sunrise_grid_card")
                     ) {
                         Text(
                             text = WeatherFormatter.formatIsoClock(cur.sunsetIso, prefs.use24HourTime),
@@ -669,7 +709,7 @@ private fun DashboardContent(
                         Text(
                             text = "Sunset",
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.onSkySecondary.copy(alpha = 0.78f),
+                            color = palette.onSkySecondary.copy(alpha = 0.82f),
                             maxLines = 1
                         )
                         Spacer(Modifier.height(2.dp))
@@ -682,7 +722,7 @@ private fun DashboardContent(
                         Text(
                             text = "Sunrise: ${WeatherFormatter.formatIsoClock(cur.sunriseIso, prefs.use24HourTime)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.onSkySecondary.copy(alpha = 0.85f),
+                            color = palette.onSkySecondary.copy(alpha = 0.88f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -908,16 +948,7 @@ private fun DashboardContent(
             }
         }
 
-        // 10. Dedicated Interactive Sunrise & Sunset Card on the Homepage (uses unified solar snapshot)
-        item {
-            SunriseSunsetHeroCard(
-                bundle = bundle,
-                prefs = prefs,
-                sharedSolar = moonSnapshot?.solar
-            )
-        }
-
-        // 11. Dedicated Moon & Astronomy Overview Card (shares identical snapshot with MoonDetailScreen)
+        // 10. Moon & Astronomy Overview Card (shares identical snapshot with MoonDetailScreen)
         item {
             MoonOverviewCard(
                 bundle = bundle,
@@ -926,8 +957,48 @@ private fun DashboardContent(
                 onOpenMoonDetail = onOpenMoonDetail
             )
         }
+    }
+    }
 
-        item { Spacer(Modifier.height(16.dp)) }
+    // Detailed Interactive Solar Visualization Sheet opened from the Sunrise & Sunset Conditions card
+    if (showSolarSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSolarSheet = false },
+            sheetState = sheetState,
+            containerColor = if (palette.isLightSurface) Color(0xFFF3F8FE) else Color(0xFF0C1829),
+            contentColor = palette.onSkyPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Solar Path & Daylight",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = palette.onSkyPrimary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                SunriseSunsetHeroCard(
+                    bundle = bundle,
+                    prefs = prefs,
+                    sharedSolar = moonSnapshot?.solar
+                )
+                Text(
+                    text = "Drag across the curve to explore solar altitude, golden hour, and countdown times.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.onSkySecondary.copy(alpha = 0.82f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                )
+            }
+        }
     }
 }
 

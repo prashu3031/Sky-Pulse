@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +83,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.ui.theme.LocalContentBottomPadding
 import com.example.ui.theme.LocalSkyPalette
 import com.example.ui.theme.ResolvedThemeStyle
 import com.example.ui.theme.SkyPulseTheme
@@ -250,6 +255,7 @@ fun SkyPulseApp(
                 temperatureC = uiState.activeWeather?.current?.temperatureC,
                 weatherCode = uiState.activeWeather?.current?.weatherCode,
                 precipitationMm = uiState.activeWeather?.current?.precipitationMm,
+                windSpeedKmh = uiState.activeWeather?.current?.windSpeedKmh,
                 animationsActive = isAppInForeground && uiState.preferences.animatedWeatherEnabled,
                 subtleMode = isDetailOrDataRoute,
                 modifier = Modifier.fillMaxSize()
@@ -259,48 +265,63 @@ fun SkyPulseApp(
                 val useNavigationRail = maxWidth >= 720.dp
 
                 if (useNavigationRail) {
-                    Row(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.displayCutout)
+                    ) {
                         SkyPulseNavigationRail(
                             currentRoute = currentRoute,
                             onSelect = navigateTo
                         )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .statusBarsPadding()
-                                .navigationBarsPadding()
-                        ) {
-                            SkyPulseNavHost(
-                                navController = navController,
-                                viewModel = viewModel,
-                                uiState = uiState,
-                                onRequestLocation = requestDetectLocation,
-                                onRequestNotifications = requestNotifications,
-                                onNavigate = navigateTo
-                            )
+                        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        CompositionLocalProvider(LocalContentBottomPadding provides (navBarBottom + 24.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .statusBarsPadding()
+                            ) {
+                                SkyPulseNavHost(
+                                    navController = navController,
+                                    viewModel = viewModel,
+                                    uiState = uiState,
+                                    onRequestLocation = requestDetectLocation,
+                                    onRequestNotifications = requestNotifications,
+                                    onNavigate = navigateTo
+                                )
+                            }
                         }
                     }
                 } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                        ) {
-                            SkyPulseNavHost(
-                                navController = navController,
-                                viewModel = viewModel,
-                                uiState = uiState,
-                                onRequestLocation = requestDetectLocation,
-                                onRequestNotifications = requestNotifications,
-                                onNavigate = navigateTo
-                            )
+                    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val isFloatingGlass = palette.style == ResolvedThemeStyle.LIQUID_GLASS
+                    val bottomClearance = if (isFloatingGlass) {
+                        navBarBottom + 96.dp
+                    } else {
+                        navBarBottom + 80.dp
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CompositionLocalProvider(LocalContentBottomPadding provides bottomClearance) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                            ) {
+                                SkyPulseNavHost(
+                                    navController = navController,
+                                    viewModel = viewModel,
+                                    uiState = uiState,
+                                    onRequestLocation = requestDetectLocation,
+                                    onRequestNotifications = requestNotifications,
+                                    onNavigate = navigateTo
+                                )
+                            }
                         }
                         SkyPulseBottomBar(
                             currentRoute = currentRoute,
-                            onSelect = navigateTo
+                            onSelect = navigateTo,
+                            modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
                 }
@@ -356,7 +377,6 @@ private fun SkyPulseNavHost(
             RadarScreen(
                 uiState = uiState,
                 onSelectLayer = viewModel::selectRadarLayer,
-                onTogglePlay = viewModel::toggleRadarPlayback,
                 onFrameIndexChange = viewModel::setRadarFrameIndex,
                 onReloadRadar = viewModel::loadRadarTimeline
             )
@@ -405,24 +425,25 @@ private fun SkyPulseNavHost(
 @Composable
 private fun SkyPulseBottomBar(
     currentRoute: String,
-    onSelect: (SkyPulseDestination) -> Unit
+    onSelect: (SkyPulseDestination) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalSkyPalette.current
     val isGlass = palette.style == ResolvedThemeStyle.LIQUID_GLASS
 
     if (isGlass) {
-        // Floating Apple Liquid Glass Pill Dock
+        // Floating Apple Liquid Glass Pill Dock over scrolling content
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             val pillShape = RoundedCornerShape(28.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .shadow(12.dp, pillShape, ambientColor = Color(0x44000000), spotColor = Color(0x44000000))
+                    .shadow(10.dp, pillShape, ambientColor = Color(0x30000000), spotColor = Color(0x30000000))
                     .clip(pillShape)
                     .background(
                         Brush.linearGradient(
@@ -431,7 +452,9 @@ private fun SkyPulseBottomBar(
                     )
                     .border(
                         width = 1.1.dp,
-                        brush = Brush.linearGradient(listOf(palette.navBarBorder, Color(0x22FFFFFF), palette.navBarBorder)),
+                        brush = Brush.linearGradient(
+                            listOf(palette.navBarBorder, Color(0x22FFFFFF), palette.navBarBorder)
+                        ),
                         shape = pillShape
                     )
                     .padding(horizontal = 6.dp, vertical = 5.dp),
@@ -444,8 +467,9 @@ private fun SkyPulseBottomBar(
     } else {
         // Crisp Light or Sleek Dark Dock
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
+                .shadow(10.dp, ambientColor = Color(0x28000000), spotColor = Color(0x28000000))
                 .background(palette.navBarBg)
                 .border(width = 0.6.dp, color = palette.navBarBorder)
                 .windowInsetsPadding(WindowInsets.navigationBars)

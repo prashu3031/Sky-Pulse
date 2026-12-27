@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
@@ -33,7 +35,9 @@ import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,6 +88,8 @@ fun WeatherGlassCard(
     trailingHeader: (@Composable () -> Unit)? = null,
     cornerRadius: Dp = 24.dp,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    tintOverlay: Brush? = null,
+    isHighlighted: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -95,20 +102,42 @@ fun WeatherGlassCard(
                 elevation = 8.dp,
                 shape = shape,
                 ambientColor = Color(0x1F0F2B4D),
-                spotColor = Color(0x1A0F2B4D)
+                spotColor = Color(0x180F2B4D)
             )
             .clip(shape)
-            .background(palette.cardBg)
-            .border(width = 1.dp, color = palette.cardBorder, shape = shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(palette.cardBgTop, palette.cardBg)
+                )
+            )
+            .let { if (tintOverlay != null) it.background(tintOverlay) else it }
+            .border(
+                width = if (isHighlighted) 1.5.dp else 1.dp,
+                brush = Brush.linearGradient(
+                    if (isHighlighted) listOf(palette.accent.copy(alpha = 0.72f), palette.cardBorder)
+                    else listOf(palette.cardBorder, palette.cardBorderSecondary)
+                ),
+                shape = shape
+            )
 
         ResolvedThemeStyle.DARK -> modifier
+            .shadow(
+                elevation = 10.dp,
+                shape = shape,
+                ambientColor = Color(0x3D000000),
+                spotColor = Color(0x33000000)
+            )
             .clip(shape)
             .background(
                 Brush.verticalGradient(listOf(palette.cardBgTop, palette.cardBg))
             )
+            .let { if (tintOverlay != null) it.background(tintOverlay) else it }
             .border(
-                width = 0.9.dp,
-                brush = Brush.linearGradient(listOf(palette.cardBorder, palette.cardBorderSecondary)),
+                width = if (isHighlighted) 1.4.dp else 0.9.dp,
+                brush = Brush.linearGradient(
+                    if (isHighlighted) listOf(Color(0xB8FFFFFF), Color(0x44FFFFFF))
+                    else listOf(palette.cardBorder, palette.cardBorderSecondary)
+                ),
                 shape = shape
             )
 
@@ -123,15 +152,24 @@ fun WeatherGlassCard(
                     )
                 )
             )
+            .let { if (tintOverlay != null) it.background(tintOverlay) else it }
             .border(
-                width = 1.1.dp,
+                width = if (isHighlighted) 1.4.dp else 1.1.dp,
                 brush = Brush.linearGradient(
-                    colors = listOf(
-                        palette.cardBorder,
-                        Color(0x2EFFFFFF),
-                        palette.cardBorderSecondary,
-                        Color(0x40FFFFFF)
-                    )
+                    colors = if (isHighlighted) {
+                        listOf(
+                            Color(0xD8FFFFFF),
+                            Color(0x70FFFFFF),
+                            Color(0xB8FFFFFF)
+                        )
+                    } else {
+                        listOf(
+                            palette.cardBorder,
+                            Color(0x2EFFFFFF),
+                            palette.cardBorderSecondary,
+                            Color(0x40FFFFFF)
+                        )
+                    }
                 ),
                 shape = shape
             )
@@ -158,7 +196,7 @@ fun WeatherGlassCard(
                         Icon(
                             imageVector = titleIcon,
                             contentDescription = null,
-                            tint = palette.onSkySecondary.copy(alpha = 0.85f),
+                            tint = palette.onSkySecondary.copy(alpha = 0.88f),
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -166,7 +204,7 @@ fun WeatherGlassCard(
                     Text(
                         text = title.uppercase(),
                         style = MaterialTheme.typography.labelMedium,
-                        color = palette.onSkySecondary.copy(alpha = 0.85f),
+                        color = palette.onSkySecondary.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
@@ -177,6 +215,112 @@ fun WeatherGlassCard(
             }
         }
         content()
+    }
+}
+
+/**
+ * Shared circular frosted-glass top-bar icon button matching the Home screen's Locate & Refresh buttons.
+ * Preserves a full 48.dp interactive touch target while rendering a sleek 36.dp glass circle.
+ */
+@Composable
+fun GlassCircleIconButton(
+    onClick: () -> Unit,
+    icon: ImageVector,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
+    tint: Color? = null
+) {
+    val palette = LocalSkyPalette.current
+    val resolvedTint = tint ?: palette.onSkyPrimary
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(palette.chipBg)
+                .border(0.9.dp, palette.cardBorder, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = resolvedTint,
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = resolvedTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shared capsule frosted-glass pill matching the Home screen's status pill and toggle controls.
+ */
+@Composable
+fun GlassActionPill(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    leadingDotColor: Color? = null,
+    isActive: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    val palette = LocalSkyPalette.current
+    val bgColor = if (isActive) palette.chipActiveBg else palette.chipBg
+    val borderBrush = if (isActive && palette.style == ResolvedThemeStyle.LIQUID_GLASS) {
+        Brush.linearGradient(listOf(Color(0xD8FFFFFF), Color(0x66FFFFFF), Color(0xA8FFFFFF)))
+    } else if (isActive && palette.isLightSurface) {
+        Brush.linearGradient(listOf(palette.accent.copy(alpha = 0.7f), palette.accent.copy(alpha = 0.4f)))
+    } else {
+        Brush.linearGradient(listOf(palette.cardBorder, palette.cardBorderSecondary, palette.cardBorder.copy(alpha = 0.55f)))
+    }
+    val contentColor = if (isActive) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.92f)
+
+    Row(
+        modifier = modifier
+            .heightIn(min = if (onClick != null) 38.dp else 32.dp)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(if (isActive) 1.1.dp else 0.85.dp, borderBrush, CircleShape)
+            .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (leadingDotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(leadingDotColor)
+            )
+        }
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold
+            ),
+            color = contentColor,
+            maxLines = 1
+        )
     }
 }
 
@@ -445,7 +589,7 @@ fun NextHourPrecipitationMiniChart(
             totalNextHour > 0.05 ->
                 "Model forecast: ${String.format("%.1f", totalNextHour)} mm expected over the next 60 min"
             currentPrecipitationMm >= 0.1 ->
-                "Active light rain observed nearby; forecast model expects dry/tapering conditions next hour"
+                "Light rain nearby; tapering off over the next hour"
             else ->
                 "No precipitation forecast in the next 60 minutes"
         }
