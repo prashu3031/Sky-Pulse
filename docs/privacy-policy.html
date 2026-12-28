@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — SkyPulse</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f8fc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0284c7;
+      --border: #e2e8f0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1626;
+        --card: #122238;
+        --text: #f1f5f9;
+        --muted: #cbd5e1;
+        --accent: #38bdf8;
+        --border: #1e3a5f;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 32px 16px;
+    }
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 36px 32px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 2rem;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      color: var(--muted);
+      margin: 0 0 28px;
+      font-size: 0.95rem;
+    }
+    h2 {
+      margin-top: 28px;
+      margin-bottom: 10px;
+      font-size: 1.2rem;
+      color: var(--accent);
+    }
+    p, li { color: var(--text); font-size: 0.98rem; }
+    ul { padding-left: 20px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    footer {
+      margin-top: 32px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <h1>Privacy Policy</h1>
+    <p class="subtitle">SkyPulse Weather (<code>com.aistudio.skypulse.qxwvmn</code>) &bull; Effective Date: December 28, 2026</p>
+
+    <p>
+      SkyPulse (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;the app&rdquo;) is a weather, live radar, and astronomy
+      application for Android. We respect your privacy and designed SkyPulse to work without user accounts,
+      advertisements, or tracking SDKs. This Privacy Policy explains what information the app accesses,
+      how it is used, and which third-party services receive requests.
+    </p>
+
+    <h2>1. Information We Do Not Collect</h2>
+    <ul>
+      <li>No account, sign-in, name, email address, or phone number is collected by the app.</li>
+      <li>No advertising IDs, analytics trackers, crash-reporting profiles, or behavioral tracking are used.</li>
+      <li>We do not operate a developer backend server and do not sell, rent, or trade user data.</li>
+    </ul>
+
+    <h2>2. Location Data (Optional)</h2>
+    <p>
+      If you grant <strong>Approximate</strong> or <strong>Precise Location</strong> permission
+      (<code>ACCESS_COARSE_LOCATION</code>, <code>ACCESS_FINE_LOCATION</code>), SkyPulse uses your device
+      coordinates strictly to:
+    </p>
+    <ul>
+      <li>Detect your current city when you tap the GPS button or enable auto-detect in Settings.</li>
+      <li>Fetch local weather forecasts, air quality, severe alerts, radar tiles, and astronomy timings.</li>
+      <li>Center the interactive weather radar map and update home-screen widgets for your selected location.</li>
+    </ul>
+    <p>
+      Location permission is completely optional. You can deny it and search for cities manually at any time.
+      Your saved cities, weather cache, and preferences are stored <strong>locally on your device</strong> only
+      and are never uploaded to any developer-owned server.
+    </p>
+
+    <h2>3. Notifications &amp; Device Permissions</h2>
+    <ul>
+      <li><strong>Notifications (<code>POST_NOTIFICATIONS</code>):</strong> Optional. Used only to deliver local weather alerts and forecast summaries when enabled in Settings.</li>
+      <li><strong>Internet &amp; Network State (<code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>):</strong> Required to retrieve live weather, air quality, radar imagery, and map tiles.</li>
+      <li><strong>Vibration (<code>VIBRATE</code>):</strong> Used solely for optional haptic feedback on interactive controls.</li>
+    </ul>
+
+    <h2>4. Third-Party Services</h2>
+    <p>
+      To provide real-time weather and map features, the app sends location coordinates (for your selected or
+      detected area) and standard HTTPS network requests (which inherently include your IP address) directly to
+      the following public data providers:
+    </p>
+    <ul>
+      <li><strong>Open-Meteo</strong> (weather forecasts, air quality, and city search) &mdash; <a href="https://open-meteo.com/en/terms" rel="noopener noreferrer">Terms &amp; Privacy</a></li>
+      <li><strong>NOAA / National Weather Service</strong> (U.S. weather alerts and station observations) &mdash; <a href="https://www.weather.gov/privacy" rel="noopener noreferrer">Privacy Policy</a></li>
+      <li><strong>RainViewer</strong> (precipitation radar tile imagery) &mdash; <a href="https://www.rainviewer.com/privacy-policy.html" rel="noopener noreferrer">Privacy Policy</a></li>
+      <li><strong>OpenStreetMap</strong> (base map tiles) &mdash; <a href="https://wiki.osmfoundation.org/wiki/Privacy_Policy" rel="noopener noreferrer">Privacy Policy</a></li>
+      <li><strong>Android Platform Geocoder</strong> (reverse-geocoding coordinates to place names, handled by the Android operating system / device provider).</li>
+    </ul>
+    <p>
+      Please review each provider&rsquo;s privacy policy for details on how they handle standard HTTP request logs.
+    </p>
+
+    <h2>5. Data Storage, Retention &amp; Deletion</h2>
+    <p>
+      All saved locations, cached weather snapshots, widget configurations, and app preferences stay solely on
+      your device. You can delete cached data at any time via <strong>Settings &rarr; Cache &rarr; Clear Cache</strong>,
+      remove saved cities inside the app, revoke location/notification permissions in Android system settings,
+      or uninstall the app to permanently remove all local data.
+    </p>
+
+    <h2>6. Children&rsquo;s Privacy</h2>
+    <p>
+      SkyPulse is suitable for a general audience and does not knowingly collect personal information from
+      children under 13 (or the applicable age of digital consent in your jurisdiction).
+    </p>
+
+    <h2>7. Security</h2>
+    <p>
+      All weather, radar, alert, and geocoding network requests are transmitted over encrypted HTTPS connections.
+    </p>
+
+    <h2>8. Changes to This Policy</h2>
+    <p>
+      We may update this Privacy Policy from time to time as app features evolve. Any updates will be posted on
+      this page with an updated effective date.
+    </p>
+
+    <h2>9. Contact</h2>
+    <p>
+      If you have questions or concerns about this Privacy Policy, please contact:<br />
+      <strong>Email:</strong> <a href="mailto:malar.gvs@gmail.com">malar.gvs@gmail.com</a>
+    </p>
+
+    <footer>
+      &copy; 2026 SkyPulse. This privacy policy applies exclusively to the SkyPulse Android application.
+    </footer>
+  </main>
+</body>
+</html>
