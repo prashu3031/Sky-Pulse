@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +45,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +58,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -147,18 +151,24 @@ fun MoonDetailScreen(
 
     val sharedSnapshot = uiState.activeMoonSnapshot
     val isUnscrubbedToday = isToday && kotlin.math.abs(scrubbedMinutes - nowMinutes) <= 1f && !isScrubbing
+    // Quantize heavy ephemeris recomputes to 30-min buckets while actively scrubbing the wheel
+    val snapshotEpochMillis = if (isScrubbing) {
+        (selectedEpochMillis / 1_800_000L) * 1_800_000L
+    } else {
+        selectedEpochMillis
+    }
     val snapshot: CompleteMoonSnapshot = if (sharedSnapshot != null && isUnscrubbedToday) {
         sharedSnapshot
     } else {
         remember(
             location.id,
-            selectedEpochMillis,
+            snapshotEpochMillis,
             bundle?.fetchedAtMillis,
             prefs.use24HourTime
         ) {
             LunarAstronomyEngine.computeCompleteSnapshot(
                 location = location,
-                epochMillis = selectedEpochMillis,
+                epochMillis = snapshotEpochMillis,
                 weatherBundle = bundle,
                 use24HourTime = prefs.use24HourTime
             )
@@ -202,8 +212,35 @@ fun MoonDetailScreen(
         bundle?.hourly?.filter { it.timeIso.startsWith(selectedDateIso) }.orEmpty()
     }
 
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val moonParallaxSpanPx = with(density) { 290.dp.toPx() }
+    val heroScrollProgress by remember(moonParallaxSpanPx) {
+        derivedStateOf {
+            when {
+                listState.firstVisibleItemIndex >= 2 -> 1f
+                listState.firstVisibleItemIndex == 1 -> {
+                    (listState.firstVisibleItemScrollOffset / moonParallaxSpanPx).coerceIn(0f, 1f)
+                }
+                else -> {
+                    ((listState.firstVisibleItemScrollOffset * 0.4f) / moonParallaxSpanPx).coerceIn(0f, 1f)
+                }
+            }
+        }
+    }
+    val heroRawScrollPx by remember {
+        derivedStateOf {
+            when {
+                listState.firstVisibleItemIndex >= 2 -> moonParallaxSpanPx
+                listState.firstVisibleItemIndex == 1 -> listState.firstVisibleItemScrollOffset.toFloat()
+                else -> listState.firstVisibleItemScrollOffset * 0.32f
+            }
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 820.dp),
@@ -211,7 +248,7 @@ fun MoonDetailScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Top Navigation Header
-            item {
+            item(key = "moon_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -282,23 +319,34 @@ fun MoonDetailScreen(
             }
 
             // 2. Frameless Photorealistic Floating 3D Moon + Transparent Lunar Timeline Wheel
-            item {
-                MoonFloatingHeroSection(
-                    snapshot = snapshot,
-                    selectedEpochMillis = selectedEpochMillis,
-                    todayStartMillis = todayStartMillis,
-                    selectedDateLabel = selectedDateLabel,
-                    isScrubbing = isScrubbing,
-                    numFmt = numFmt,
-                    onWheelEpochChanged = { newEpoch, activeDrag ->
-                        isScrubbing = activeDrag
-                        selectEpoch(newEpoch)
+            item(key = "moon_hero") {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        val p = heroScrollProgress
+                        translationY = heroRawScrollPx * 0.24f
+                        val scale = 1f - (p * 0.12f)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = (1f - p * 1.12f).coerceIn(0f, 1f)
                     }
-                )
+                ) {
+                    MoonFloatingHeroSection(
+                        snapshot = snapshot,
+                        selectedEpochMillis = selectedEpochMillis,
+                        todayStartMillis = todayStartMillis,
+                        selectedDateLabel = selectedDateLabel,
+                        isScrubbing = isScrubbing,
+                        numFmt = numFmt,
+                        onWheelEpochChanged = { newEpoch, activeDrag ->
+                            isScrubbing = activeDrag
+                            selectEpoch(newEpoch)
+                        }
+                    )
+                }
             }
 
-            // 3. Moon Visibility Forecast Card (Ephemeris + Live Open-Meteo Cloud Cover)
-            item {
+            // 3. Moon Visibility Forecast Card (Ephemeris + Live Cloud Cover)
+            item(key = "moon_visibility") {
                 val ratingColor = when (vis.rating) {
                     MoonViewingRating.EXCELLENT -> EmeraldGood
                     MoonViewingRating.GOOD -> Color(0xFF38BDF8)

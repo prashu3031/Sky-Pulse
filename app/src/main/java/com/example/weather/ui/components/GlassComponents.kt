@@ -3,13 +3,17 @@ package com.example.weather.ui.components
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,8 +46,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -54,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +87,29 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/**
+ * GPU-only tactile press spring applied to interactive cards, buttons, and pills.
+ * Uses the caller's MutableInteractionSource so Material ripples continue working normally.
+ */
+fun Modifier.pressSpringScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.968f
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.62f,
+            stiffness = 520f
+        ),
+        label = "press_spring_scale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
 @Composable
 fun WeatherGlassCard(
     modifier: Modifier = Modifier,
@@ -95,9 +125,15 @@ fun WeatherGlassCard(
 ) {
     val palette = LocalSkyPalette.current
     val shape = RoundedCornerShape(cornerRadius)
+    val interactionSource = remember { MutableInteractionSource() }
+    val baseModifier = if (onClick != null) {
+        modifier.pressSpringScale(interactionSource, pressedScale = 0.975f)
+    } else {
+        modifier
+    }
 
     val surfaceModifier = when (palette.style) {
-        ResolvedThemeStyle.LIGHT -> modifier
+        ResolvedThemeStyle.LIGHT -> baseModifier
             .shadow(
                 elevation = 8.dp,
                 shape = shape,
@@ -120,7 +156,7 @@ fun WeatherGlassCard(
                 shape = shape
             )
 
-        ResolvedThemeStyle.DARK -> modifier
+        ResolvedThemeStyle.DARK -> baseModifier
             .shadow(
                 elevation = 10.dp,
                 shape = shape,
@@ -141,7 +177,7 @@ fun WeatherGlassCard(
                 shape = shape
             )
 
-        ResolvedThemeStyle.LIQUID_GLASS -> modifier
+        ResolvedThemeStyle.LIQUID_GLASS -> baseModifier
             .clip(shape)
             .background(
                 Brush.linearGradient(
@@ -177,7 +213,15 @@ fun WeatherGlassCard(
 
     Column(
         modifier = surfaceModifier
-            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .let {
+                if (onClick != null) {
+                    it.clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onClick
+                    )
+                } else it
+            }
             .padding(contentPadding)
     ) {
         if (title != null) {
@@ -233,12 +277,15 @@ fun GlassCircleIconButton(
 ) {
     val palette = LocalSkyPalette.current
     val resolvedTint = tint ?: palette.onSkyPrimary
+    val interactionSource = remember { MutableInteractionSource() }
     IconButton(
         onClick = onClick,
+        interactionSource = interactionSource,
         modifier = modifier
     ) {
         Box(
             modifier = Modifier
+                .pressSpringScale(interactionSource, pressedScale = 0.88f)
                 .size(36.dp)
                 .clip(CircleShape)
                 .background(palette.chipBg)
@@ -285,14 +332,25 @@ fun GlassActionPill(
         Brush.linearGradient(listOf(palette.cardBorder, palette.cardBorderSecondary, palette.cardBorder.copy(alpha = 0.55f)))
     }
     val contentColor = if (isActive) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.92f)
+    val interactionSource = remember { MutableInteractionSource() }
 
     Row(
         modifier = modifier
+            .let { if (onClick != null) it.pressSpringScale(interactionSource, pressedScale = 0.94f) else it }
             .heightIn(min = if (onClick != null) 38.dp else 32.dp)
             .clip(CircleShape)
             .background(bgColor)
             .border(if (isActive) 1.1.dp else 0.85.dp, borderBrush, CircleShape)
-            .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }
+            .let {
+                if (onClick != null) {
+                    it.clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        role = Role.Button,
+                        onClick = onClick
+                    )
+                } else it
+            }
             .padding(horizontal = 13.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -361,8 +419,25 @@ fun TemperatureRangeBar(
 ) {
     val palette = LocalSkyPalette.current
     val span = (globalMaxC - globalMinC).coerceAtLeast(1.0)
-    val startFrac = ((dayMinC - globalMinC) / span).toFloat().coerceIn(0f, 1f)
-    val endFrac = ((dayMaxC - globalMinC) / span).toFloat().coerceIn(startFrac + 0.06f, 1f)
+    val targetStart = ((dayMinC - globalMinC) / span).toFloat().coerceIn(0f, 1f)
+    val targetEnd = ((dayMaxC - globalMinC) / span).toFloat().coerceIn(targetStart + 0.06f, 1f)
+    val barSpring = remember { spring<Float>(dampingRatio = 0.78f, stiffness = 280f) }
+    val startFracState = animateFloatAsState(
+        targetValue = targetStart,
+        animationSpec = barSpring,
+        label = "temp_bar_start"
+    )
+    val endFracState = animateFloatAsState(
+        targetValue = targetEnd,
+        animationSpec = barSpring,
+        label = "temp_bar_end"
+    )
+    val curFracState = animateFloatAsState(
+        targetValue = if (currentTempC != null) ((currentTempC - globalMinC) / span).toFloat().coerceIn(0.03f, 0.97f) else 0f,
+        animationSpec = barSpring,
+        label = "temp_bar_current"
+    )
+    val showCurrentDot = currentTempC != null
     val startColor = temperatureColor(dayMinC)
     val midColor = temperatureColor((dayMinC + dayMaxC) / 2.0)
     val endColor = temperatureColor(dayMaxC)
@@ -385,8 +460,8 @@ fun TemperatureRangeBar(
             cornerRadius = r
         )
 
-        val leftX = size.width * startFrac
-        val rightX = size.width * endFrac
+        val leftX = size.width * startFracState.value
+        val rightX = size.width * endFracState.value
         drawRoundRect(
             brush = Brush.horizontalGradient(
                 colors = listOf(startColor, midColor, endColor),
@@ -398,9 +473,8 @@ fun TemperatureRangeBar(
             cornerRadius = r
         )
 
-        if (currentTempC != null) {
-            val curFrac = ((currentTempC - globalMinC) / span).toFloat().coerceIn(0.03f, 0.97f)
-            val cx = size.width * curFrac
+        if (showCurrentDot) {
+            val cx = size.width * curFracState.value
             val cy = size.height / 2f
             drawCircle(color = dotOuter, radius = size.height * 0.62f, center = Offset(cx, cy))
             drawCircle(color = Color.White, radius = size.height * 0.46f, center = Offset(cx, cy))
@@ -411,7 +485,11 @@ fun TemperatureRangeBar(
 @Composable
 fun AqiSpectrumBar(usAqi: Int, modifier: Modifier = Modifier) {
     val dotOuter = if (LocalSkyPalette.current.isLightSurface) Color(0xFF0E1726) else Color(0x55000000)
-    val frac = (usAqi / 300f).coerceIn(0.02f, 0.98f)
+    val fracState = animateFloatAsState(
+        targetValue = (usAqi / 300f).coerceIn(0.02f, 0.98f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 280f),
+        label = "aqi_bar_frac"
+    )
     Canvas(modifier = modifier.fillMaxWidth().height(8.dp)) {
         val barH = size.height * 0.7f
         val topY = (size.height - barH) / 2f
@@ -423,7 +501,7 @@ fun AqiSpectrumBar(usAqi: Int, modifier: Modifier = Modifier) {
             size = Size(size.width, barH),
             cornerRadius = CornerRadius(barH / 2f, barH / 2f)
         )
-        val cx = size.width * frac
+        val cx = size.width * fracState.value
         drawCircle(dotOuter, radius = size.height * 0.65f, center = Offset(cx, size.height / 2f))
         drawCircle(Color.White, radius = size.height * 0.48f, center = Offset(cx, size.height / 2f))
     }
@@ -432,7 +510,11 @@ fun AqiSpectrumBar(usAqi: Int, modifier: Modifier = Modifier) {
 @Composable
 fun UvSpectrumBar(uvIndex: Double, modifier: Modifier = Modifier) {
     val dotOuter = if (LocalSkyPalette.current.isLightSurface) Color(0xFF0E1726) else Color(0x55000000)
-    val frac = (uvIndex / 11.5).toFloat().coerceIn(0.02f, 0.98f)
+    val fracState = animateFloatAsState(
+        targetValue = (uvIndex / 11.5).toFloat().coerceIn(0.02f, 0.98f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 280f),
+        label = "uv_bar_frac"
+    )
     Canvas(modifier = modifier.fillMaxWidth().height(8.dp)) {
         val barH = size.height * 0.7f
         val topY = (size.height - barH) / 2f
@@ -444,7 +526,7 @@ fun UvSpectrumBar(uvIndex: Double, modifier: Modifier = Modifier) {
             size = Size(size.width, barH),
             cornerRadius = CornerRadius(barH / 2f, barH / 2f)
         )
-        val cx = size.width * frac
+        val cx = size.width * fracState.value
         drawCircle(dotOuter, radius = size.height * 0.65f, center = Offset(cx, size.height / 2f))
         drawCircle(Color.White, radius = size.height * 0.48f, center = Offset(cx, size.height / 2f))
     }

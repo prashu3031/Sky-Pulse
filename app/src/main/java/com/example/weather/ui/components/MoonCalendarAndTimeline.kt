@@ -524,6 +524,7 @@ fun InteractiveLunarCalendarCard(
                                     latitudeDeg = latitudeDeg,
                                     size = 24.dp,
                                     renderPx = 56,
+                                    animateTransitions = false,
                                     contentDescription = "Day ${calDay.dayOfMonth} ${calDay.phaseType.label}"
                                 )
                                 Text(

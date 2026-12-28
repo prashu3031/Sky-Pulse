@@ -399,37 +399,43 @@ fun RealisticMoonSphere(
     val context = LocalContext.current
 
     // Unwrap phaseAngleDeg continuously so transitions across 0°/360° always take the shortest path
-    var unwrappedTarget by remember { mutableFloatStateOf(phaseAngleDeg.toFloat()) }
+    val targetAngleState = remember { mutableFloatStateOf(phaseAngleDeg.toFloat()) }
     val normalizedTarget = (((phaseAngleDeg % 360.0) + 360.0) % 360.0).toFloat()
-    val currentMod = (((unwrappedTarget % 360f) + 360f) % 360f)
+    val currentMod = (((targetAngleState.floatValue % 360f) + 360f) % 360f)
     var delta = normalizedTarget - currentMod
     if (delta > 180f) delta -= 360f
     if (delta < -180f) delta += 360f
-    if (abs(delta) > 0.01f) {
-        unwrappedTarget += delta
+    val computedTarget = targetAngleState.floatValue + if (abs(delta) > 0.01f) delta else 0f
+    if (computedTarget != targetAngleState.floatValue) {
+        targetAngleState.floatValue = computedTarget
     }
 
-    val animatedAngle by animateFloatAsState(
-        targetValue = unwrappedTarget,
-        animationSpec = if (animateTransitions) {
-            spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy)
-        } else {
-            spring(stiffness = Spring.StiffnessHigh, dampingRatio = Spring.DampingRatioNoBouncy)
-        },
-        label = "moon_phase_angle"
-    )
-    val animatedRotation by animateFloatAsState(
-        targetValue = rotationDeg,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-        label = "moon_sky_rotation"
-    )
+    val effectiveAngle: Double
+    val baseRotationDeg: Float
+    if (animateTransitions) {
+        val animatedAngle by animateFloatAsState(
+            targetValue = targetAngleState.floatValue,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+            label = "moon_phase_angle"
+        )
+        val animatedRotation by animateFloatAsState(
+            targetValue = rotationDeg,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+            label = "moon_sky_rotation"
+        )
+        effectiveAngle = animatedAngle.toDouble()
+        baseRotationDeg = animatedRotation
+    } else {
+        effectiveAngle = phaseAngleDeg
+        baseRotationDeg = rotationDeg
+    }
 
-    // Subtle, weightless astronomical libration & glow shimmer for the large floating hero Moon
-    val ambientDriftDeg: Float
-    val glowPulse: Float
+    // Subtle, weightless astronomical libration & glow shimmer — read strictly in draw/layer phase (0 recompositions)
+    val driftState: androidx.compose.runtime.State<Float>?
+    val pulseState: androidx.compose.runtime.State<Float>?
     if (subtleFloatMotion) {
         val infinite = rememberInfiniteTransition(label = "moon_ambient_libration")
-        val drift by infinite.animateFloat(
+        driftState = infinite.animateFloat(
             initialValue = -1.1f,
             targetValue = 1.1f,
             animationSpec = infiniteRepeatable(
@@ -438,7 +444,7 @@ fun RealisticMoonSphere(
             ),
             label = "moon_libration_deg"
         )
-        val pulse by infinite.animateFloat(
+        pulseState = infinite.animateFloat(
             initialValue = 0.92f,
             targetValue = 1.06f,
             animationSpec = infiniteRepeatable(
@@ -447,15 +453,10 @@ fun RealisticMoonSphere(
             ),
             label = "moon_glow_pulse"
         )
-        ambientDriftDeg = if (animateTransitions) drift else 0f
-        glowPulse = pulse
     } else {
-        ambientDriftDeg = 0f
-        glowPulse = 1f
+        driftState = null
+        pulseState = null
     }
-
-    val effectiveAngle = if (animateTransitions) animatedAngle.toDouble() else phaseAngleDeg
-    val effectiveRotation = (if (animateTransitions) animatedRotation else rotationDeg) + ambientDriftDeg
 
     val quantized = (((effectiveAngle % 360.0) + 360.0) % 360.0).roundToInt() % 360
     val illuminationFrac = ((1.0 - cos(quantized * PI / 180.0)) * 0.5).toFloat().coerceIn(0f, 1f)
@@ -480,6 +481,7 @@ fun RealisticMoonSphere(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(this.size.width / 2f, this.size.height / 2f)
                 val maxR = this.size.minDimension * 0.50f
+                val glowPulse = pulseState?.value ?: 1f
                 val intensity = (0.28f + illuminationFrac * 0.72f) * glowPulse
                 val innerAlpha = (0.22f * intensity).coerceIn(0.05f, 0.28f)
                 val midAlpha = (0.09f * intensity).coerceIn(0.02f, 0.13f)
@@ -505,7 +507,8 @@ fun RealisticMoonSphere(
             modifier = Modifier
                 .size(size)
                 .graphicsLayer {
-                    rotationZ = effectiveRotation
+                    val ambientDrift = if (animateTransitions) (driftState?.value ?: 0f) else 0f
+                    rotationZ = baseRotationDeg + ambientDrift
                 }
         )
     }

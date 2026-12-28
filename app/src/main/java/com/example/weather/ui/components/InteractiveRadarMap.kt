@@ -1,8 +1,11 @@
 package com.example.weather.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -45,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -73,6 +79,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.ui.theme.LocalSkyPalette
 import com.example.weather.data.provider.RegionalGridRepository
+import com.example.weather.model.CityLocation
 import com.example.weather.model.CurrentWeather
 import com.example.weather.model.RadarLayer
 import com.example.weather.model.RadarTimeline
@@ -83,6 +90,8 @@ import com.example.weather.model.WeatherFormatter
 import com.example.weather.model.WindUnit
 import com.example.weather.ui.haptics.LocalSkyPulseHaptics
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.IntOffset
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -245,6 +254,9 @@ fun InteractiveRadarMap(
     compactControls: Boolean = false,
     activeWeather: WeatherBundle? = null,
     savedLocationsWeather: Map<String, WeatherBundle> = emptyMap(),
+    focusedLocation: CityLocation? = null,
+    focusedRequestToken: Long = 0L,
+    onClearFocusedLocation: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSkyPalette.current
@@ -257,11 +269,13 @@ fun InteractiveRadarMap(
     var centerLon by remember { mutableDoubleStateOf(longitude) }
     var zoomFloat by remember { mutableFloatStateOf(DEFAULT_ZOOM) }
 
-    // Recenter smoothly when the active city changes
+    // Recenter smoothly when the active city changes (unless exploring a searched location)
     LaunchedEffect(latitude, longitude) {
-        centerLat = latitude.coerceIn(MIN_MERCATOR_LAT, MAX_MERCATOR_LAT)
-        centerLon = longitude
-        zoomFloat = DEFAULT_ZOOM
+        if (focusedLocation == null) {
+            centerLat = latitude.coerceIn(MIN_MERCATOR_LAT, MAX_MERCATOR_LAT)
+            centerLon = longitude
+            zoomFloat = DEFAULT_ZOOM
+        }
     }
 
     val frames = radarTimeline?.frames.orEmpty()
@@ -299,14 +313,20 @@ fun InteractiveRadarMap(
         }
     }
 
-    // Live multi-point Open-Meteo regional grid state for Cloud Cover, Temperature, and Wind Speed layers
+    // Live multi-point regional grid state for Cloud Cover, Temperature, and Wind Speed layers
     var regionalGrid by remember { mutableStateOf<RegionalWeatherGrid?>(null) }
     var isGridLoading by remember { mutableStateOf(false) }
     var gridError by remember { mutableStateOf<String?>(null) }
     var inspectedPoint by remember { mutableStateOf<InspectedMapPoint?>(null) }
     var isWindAnimating by remember { mutableStateOf(true) }
     var selectedWindDetail by remember { mutableStateOf<WindLocationDetail?>(null) }
+    var pinnedWindDetail by remember { mutableStateOf<WindLocationDetail?>(null) }
     var windFetchRequest by remember { mutableStateOf<WindLocationDetail?>(null) }
+    var nextWindRequestId by remember { mutableLongStateOf(1L) }
+
+    val displayCityName = focusedLocation?.name ?: cityName
+    val displayAnchorLat = focusedLocation?.latitude ?: latitude
+    val displayAnchorLon = focusedLocation?.longitude ?: longitude
 
     LaunchedEffect(selectedLayer) {
         if (selectedLayer == RadarLayer.PRECIPITATION) {
@@ -318,37 +338,133 @@ fun InteractiveRadarMap(
         }
     }
 
+    // Pan smoothly to a searched location and, on the Wind layer, open its wind details automatically
+    LaunchedEffect(focusedLocation?.latitude, focusedLocation?.longitude, focusedRequestToken) {
+        val target = focusedLocation ?: return@LaunchedEffect
+        centerLat = target.latitude.coerceIn(MIN_MERCATOR_LAT, MAX_MERCATOR_LAT)
+        centerLon = target.longitude
+        zoomFloat = DEFAULT_ZOOM.coerceAtLeast(6.5f)
+        inspectedPoint = null
+        if (selectedLayer == RadarLayer.WIND) {
+            val reqId = nextWindRequestId++
+            val matchedSaved = savedLocationsWeather.values.firstOrNull { b ->
+                kotlin.math.abs(b.location.latitude - target.latitude) < 0.25 &&
+                    kotlin.math.abs(b.location.longitude - target.longitude) < 0.25
+            }
+            if (matchedSaved != null) {
+                val detail = WindPointRepository.fromWeatherBundle(
+                    matchedSaved,
+                    isActiveCity = matchedSaved.location.name.equals(cityName, ignoreCase = true)
+                ).copy(
+                    locationName = target.name,
+                    subtitle = target.subtitle.takeIf { it.isNotBlank() } ?: matchedSaved.location.subtitle.takeIf { it.isNotBlank() },
+                    requestId = reqId
+                )
+                pinnedWindDetail = detail
+                selectedWindDetail = detail
+                windFetchRequest = null
+            } else {
+                val grid = regionalGrid
+                val sample = grid?.let { sampleRegionalPointAt(it, target.latitude, target.longitude, ::latToMercatorY) }
+                val initial = WindLocationDetail(
+                    locationName = target.name,
+                    subtitle = target.subtitle.takeIf { it.isNotBlank() },
+                    latitude = target.latitude,
+                    longitude = target.longitude,
+                    isActiveCity = false,
+                    currentSpeedKmh = sample?.windSpeedKmh ?: 0.0,
+                    currentDirectionDeg = sample?.windDirectionDeg ?: 0,
+                    currentGustsKmh = sample?.windGustsKmh,
+                    expectedMaxSpeedKmh = null,
+                    hourlyForecast = emptyList(),
+                    isObserved = false,
+                    sourceLabel = "Loading wind details…",
+                    isLoadingDetails = true,
+                    isResolvingPlaceName = false,
+                    requestId = reqId
+                )
+                pinnedWindDetail = initial
+                selectedWindDetail = initial
+                windFetchRequest = initial
+            }
+        }
+    }
+
     LaunchedEffect(windFetchRequest) {
         val req = windFetchRequest ?: return@LaunchedEffect
-        if (!req.isLoadingDetails) return@LaunchedEffect
-        WindPointRepository.fetchPointWind(
-            locationName = req.locationName,
-            lat = req.latitude,
-            lon = req.longitude,
-            fallbackSpeedKmh = req.currentSpeedKmh,
-            fallbackDirectionDeg = req.currentDirectionDeg,
-            fallbackGustsKmh = req.currentGustsKmh
-        ).fold(
-            onSuccess = { loaded ->
-                val cur = selectedWindDetail
-                if (cur != null && cur.locationName == req.locationName &&
-                    cur.latitude == req.latitude && cur.longitude == req.longitude
-                ) {
-                    selectedWindDetail = loaded
+        if (!req.isLoadingDetails && !req.isResolvingPlaceName) return@LaunchedEffect
+        val reqId = req.requestId
+
+        if (req.isResolvingPlaceName) {
+            launch {
+                val resolved = WindPointRepository.reverseGeocodeLocation(context, req.latitude, req.longitude)
+                val resolvedName = resolved?.first
+                val resolvedSub = resolved?.second?.takeIf { it.isNotBlank() }
+                val curOpen = selectedWindDetail
+                if (curOpen != null && curOpen.requestId == reqId) {
+                    selectedWindDetail = curOpen.copy(
+                        locationName = resolvedName ?: curOpen.locationName,
+                        subtitle = resolvedSub ?: curOpen.subtitle,
+                        isResolvingPlaceName = false
+                    )
                 }
-            },
-            onFailure = {
-                val cur = selectedWindDetail
-                if (cur != null && cur.locationName == req.locationName &&
-                    cur.latitude == req.latitude && cur.longitude == req.longitude
-                ) {
-                    selectedWindDetail = cur.copy(
-                        isLoadingDetails = false,
-                        detailError = "Detailed gusts & hourly forecast are unavailable offline. Showing interpolated wind speed and direction."
+                val curPin = pinnedWindDetail
+                if (curPin != null && curPin.requestId == reqId) {
+                    pinnedWindDetail = curPin.copy(
+                        locationName = resolvedName ?: curPin.locationName,
+                        subtitle = resolvedSub ?: curPin.subtitle,
+                        isResolvingPlaceName = false
                     )
                 }
             }
-        )
+        }
+
+        if (req.isLoadingDetails) {
+            WindPointRepository.fetchPointWind(
+                locationName = req.locationName,
+                lat = req.latitude,
+                lon = req.longitude,
+                fallbackSpeedKmh = req.currentSpeedKmh,
+                fallbackDirectionDeg = req.currentDirectionDeg,
+                fallbackGustsKmh = req.currentGustsKmh
+            ).fold(
+                onSuccess = { loaded ->
+                    val curOpen = selectedWindDetail
+                    if (curOpen != null && curOpen.requestId == reqId) {
+                        selectedWindDetail = loaded.copy(
+                            locationName = curOpen.locationName,
+                            subtitle = curOpen.subtitle,
+                            isResolvingPlaceName = curOpen.isResolvingPlaceName,
+                            isActiveCity = curOpen.isActiveCity,
+                            requestId = reqId
+                        )
+                    }
+                    val curPin = pinnedWindDetail
+                    if (curPin != null && curPin.requestId == reqId) {
+                        pinnedWindDetail = loaded.copy(
+                            locationName = curPin.locationName,
+                            subtitle = curPin.subtitle,
+                            isResolvingPlaceName = curPin.isResolvingPlaceName,
+                            isActiveCity = curPin.isActiveCity,
+                            requestId = reqId
+                        )
+                    }
+                },
+                onFailure = {
+                    val curOpen = selectedWindDetail
+                    if (curOpen != null && curOpen.requestId == reqId) {
+                        selectedWindDetail = curOpen.copy(
+                            isLoadingDetails = false,
+                            detailError = "Detailed gusts & hourly forecast are unavailable offline. Showing interpolated wind speed and direction."
+                        )
+                    }
+                    val curPin = pinnedWindDetail
+                    if (curPin != null && curPin.requestId == reqId) {
+                        pinnedWindDetail = curPin.copy(isLoadingDetails = false)
+                    }
+                }
+            )
+        }
     }
 
     val gridBadgeText = when {
@@ -575,26 +691,33 @@ fun InteractiveRadarMap(
                                 val targetLat: Double
                                 val targetLon: Double
                                 val targetName: String
+                                val needsReverseGeocode: Boolean
                                 if (tappedCity != null) {
                                     targetLat = tappedCity.latitude
                                     targetLon = tappedCity.longitude
                                     targetName = tappedCity.name
+                                    needsReverseGeocode = false
                                 } else {
                                     val nx = cNormX + (offset.x.toDouble() - w / 2.0) / curWorld
                                     val ny = (cNormY + (offset.y.toDouble() - h / 2.0) / curWorld)
                                         .coerceIn(0.02, 0.98)
                                     targetLat = mercatorYToLat(ny)
                                     targetLon = mercatorXToLon(nx)
-                                    targetName = "Selected Location"
+                                    targetName = "Dropped Pin"
+                                    needsReverseGeocode = true
                                 }
 
                                 inspectedPoint = null
                                 haptics.confirm()
+                                val reqId = nextWindRequestId++
 
                                 // Reuse real full weather bundle when tapping active city or a saved location
                                 val activeBundle = latestActiveWeather
                                 if (tappedCity?.isActive == true && activeBundle != null) {
-                                    selectedWindDetail = WindPointRepository.fromWeatherBundle(activeBundle, isActiveCity = true)
+                                    val detail = WindPointRepository.fromWeatherBundle(activeBundle, isActiveCity = true)
+                                        .copy(requestId = reqId)
+                                    pinnedWindDetail = detail
+                                    selectedWindDetail = detail
                                     windFetchRequest = null
                                     return@detectTapGestures
                                 }
@@ -604,15 +727,17 @@ fun InteractiveRadarMap(
                                         kotlin.math.abs(b.location.longitude - targetLon) < 0.25
                                 }
                                 if (matchedSaved != null) {
-                                    selectedWindDetail = WindPointRepository.fromWeatherBundle(
+                                    val detail = WindPointRepository.fromWeatherBundle(
                                         matchedSaved,
                                         isActiveCity = matchedSaved.location.name.equals(latestCityName, ignoreCase = true)
-                                    )
+                                    ).copy(requestId = reqId)
+                                    pinnedWindDetail = detail
+                                    selectedWindDetail = detail
                                     windFetchRequest = null
                                     return@detectTapGestures
                                 }
 
-                                // Immediate real interpolated grid wind while fetching real Open-Meteo point gusts & hourly forecast
+                                // Immediate real interpolated grid wind while resolving exact place name + gusts & hourly forecast
                                 val sample = sampleRegionalPointAt(grid, targetLat, targetLon, ::latToMercatorY)
                                 val initial = WindLocationDetail(
                                     locationName = targetName,
@@ -626,8 +751,11 @@ fun InteractiveRadarMap(
                                     hourlyForecast = emptyList(),
                                     isObserved = false,
                                     sourceLabel = "Loading wind details…",
-                                    isLoadingDetails = true
+                                    isLoadingDetails = true,
+                                    isResolvingPlaceName = needsReverseGeocode,
+                                    requestId = reqId
                                 )
+                                pinnedWindDetail = initial
                                 selectedWindDetail = initial
                                 windFetchRequest = initial
                                 return@detectTapGestures
@@ -681,63 +809,79 @@ fun InteractiveRadarMap(
                     }
                 }
 
-                // 2. Dynamic RainViewer Precipitation Radar Tiles (aligned 1:1 in Web Mercator space)
-                if (activeFrame != null && radarTimeline != null) {
-                    for (tile in radarTiles) {
-                        key(tile.zoom, tile.rawTx, tile.ty) {
-                            val radarUrl = "${radarTimeline.host}${activeFrame.path}/256/${tile.zoom}/${tile.wrappedTx}/${tile.ty}/2/1_1.png"
-                            AsyncImage(
-                                model = remember(radarUrl) {
-                                    ImageRequest.Builder(context)
-                                        .data(radarUrl)
-                                        .addHeader("User-Agent", OSM_USER_AGENT)
-                                        .memoryCachePolicy(CachePolicy.ENABLED)
-                                        .diskCachePolicy(CachePolicy.ENABLED)
-                                        .crossfade(false)
-                                        .build()
-                                },
-                                contentDescription = null,
-                                contentScale = ContentScale.FillBounds,
-                                alpha = 0.80f,
-                                modifier = Modifier.exactTileBounds(tile)
+                // 2. Smooth crossfade between Precipitation Radar Tiles and Cloud/Temp/Wind regional overlays
+                AnimatedContent(
+                    targetState = selectedLayer,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(260)) togetherWith fadeOut(animationSpec = tween(200))
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "radar_layer_crossfade"
+                ) { layer ->
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (layer == RadarLayer.PRECIPITATION) {
+                            if (activeFrame != null && radarTimeline != null) {
+                                for (tile in radarTiles) {
+                                    key(tile.zoom, tile.rawTx, tile.ty) {
+                                        val radarUrl = "${radarTimeline.host}${activeFrame.path}/256/${tile.zoom}/${tile.wrappedTx}/${tile.ty}/2/1_1.png"
+                                        AsyncImage(
+                                            model = remember(radarUrl) {
+                                                ImageRequest.Builder(context)
+                                                    .data(radarUrl)
+                                                    .addHeader("User-Agent", OSM_USER_AGENT)
+                                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                                    .diskCachePolicy(CachePolicy.ENABLED)
+                                                    .crossfade(false)
+                                                    .build()
+                                            },
+                                            contentDescription = null,
+                                            contentScale = ContentScale.FillBounds,
+                                            alpha = 0.80f,
+                                            modifier = Modifier.exactTileBounds(tile)
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (regionalGrid != null) {
+                            RegionalRadarLayerOverlay(
+                                grid = regionalGrid!!,
+                                selectedLayer = layer,
+                                tempUnit = tempUnit,
+                                windUnit = windUnit,
+                                activeCityName = cityName,
+                                activeLat = latitude,
+                                activeLon = longitude,
+                                currentWeather = currentWeather,
+                                centerNormX = centerNormX,
+                                centerNormY = centerNormY,
+                                viewWidthPx = viewWidthPx,
+                                viewHeightPx = viewHeightPx,
+                                worldSizePx = worldSizePx,
+                                lonToMercatorX = ::lonToMercatorX,
+                                latToMercatorY = ::latToMercatorY,
+                                animateWindParticles = isWindAnimating
                             )
                         }
                     }
                 }
 
-                // 3. Map-anchored live regional overlays for Cloud Cover / Temperature / Wind Speed
-                if (selectedLayer != RadarLayer.PRECIPITATION && regionalGrid != null) {
-                    RegionalRadarLayerOverlay(
-                        grid = regionalGrid!!,
-                        selectedLayer = selectedLayer,
-                        tempUnit = tempUnit,
-                        windUnit = windUnit,
-                        activeCityName = cityName,
-                        activeLat = latitude,
-                        activeLon = longitude,
-                        currentWeather = currentWeather,
-                        centerNormX = centerNormX,
-                        centerNormY = centerNormY,
-                        viewWidthPx = viewWidthPx,
-                        viewHeightPx = viewHeightPx,
-                        worldSizePx = worldSizePx,
-                        lonToMercatorX = ::lonToMercatorX,
-                        latToMercatorY = ::latToMercatorY,
-                        animateWindParticles = isWindAnimating
-                    )
-                }
-
-                // 4. Current location pin (Precipitation tab) + tapped inspect marker (Temp / Cloud / Wind)
+                // 4. Current/focused location pin + tapped inspect marker + persistent labeled wind pin
                 val activeInspected = inspectedPoint
-                if (selectedLayer == RadarLayer.PRECIPITATION || activeInspected != null) {
+                val activePin = if (selectedLayer == RadarLayer.WIND) pinnedWindDetail else null
+                if (selectedLayer == RadarLayer.PRECIPITATION || activeInspected != null || activePin != null || focusedLocation != null) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        if (selectedLayer == RadarLayer.PRECIPITATION &&
-                            pinScreenX in -32f..(size.width + 32f) && pinScreenY in -32f..(size.height + 32f)
-                        ) {
-                            val pos = Offset(pinScreenX, pinScreenY)
-                            drawCircle(color = Color(0x442D8CFF), radius = 22f, center = pos)
-                            drawCircle(color = Color.White, radius = 9f, center = pos)
-                            drawCircle(color = Color(0xFF2D8CFF), radius = 6f, center = pos)
+                        if (selectedLayer == RadarLayer.PRECIPITATION) {
+                            var fdx = lonToMercatorX(displayAnchorLon) - centerNormX
+                            if (fdx > 0.5) fdx -= 1.0
+                            if (fdx < -0.5) fdx += 1.0
+                            val fx = (viewWidthPx / 2.0 + fdx * worldSizePx).toFloat()
+                            val fy = (viewHeightPx / 2.0 + (latToMercatorY(displayAnchorLat) - centerNormY) * worldSizePx).toFloat()
+                            if (fx in -32f..(size.width + 32f) && fy in -32f..(size.height + 32f)) {
+                                val pos = Offset(fx, fy)
+                                drawCircle(color = Color(0x442D8CFF), radius = 22f, center = pos)
+                                drawCircle(color = Color.White, radius = 9f, center = pos)
+                                drawCircle(color = Color(0xFF2D8CFF), radius = 6f, center = pos)
+                            }
                         }
                         if (activeInspected != null && selectedLayer != RadarLayer.PRECIPITATION) {
                             var dx = lonToMercatorX(activeInspected.longitude) - centerNormX
@@ -751,6 +895,70 @@ fun InteractiveRadarMap(
                                 drawCircle(color = Color.White, radius = 7f, center = pos)
                                 drawCircle(color = Color(0xFF0EA5E9), radius = 4.2f, center = pos)
                             }
+                        }
+                        if (activePin != null) {
+                            var pdx = lonToMercatorX(activePin.longitude) - centerNormX
+                            if (pdx > 0.5) pdx -= 1.0
+                            if (pdx < -0.5) pdx += 1.0
+                            val px = (viewWidthPx / 2.0 + pdx * worldSizePx).toFloat()
+                            val py = (viewHeightPx / 2.0 + (latToMercatorY(activePin.latitude) - centerNormY) * worldSizePx).toFloat()
+                            if (px in -24f..(size.width + 24f) && py in -24f..(size.height + 24f)) {
+                                val pos = Offset(px, py)
+                                val pinColor = windSpeedColor(activePin.currentSpeedKmh)
+                                drawCircle(color = pinColor.copy(alpha = 0.36f), radius = 21f, center = pos)
+                                drawCircle(color = Color.White, radius = 8.5f, center = pos)
+                                drawCircle(color = pinColor, radius = 5.4f, center = pos)
+                            }
+                        }
+                    }
+                }
+
+                // Floating frosted label pill above the selected Wind pin so the user always knows which place is selected
+                if (activePin != null && !activePin.isActiveCity) {
+                    var pdx = lonToMercatorX(activePin.longitude) - centerNormX
+                    if (pdx > 0.5) pdx -= 1.0
+                    if (pdx < -0.5) pdx += 1.0
+                    val px = (viewWidthPx / 2.0 + pdx * worldSizePx).toFloat()
+                    val py = (viewHeightPx / 2.0 + (latToMercatorY(activePin.latitude) - centerNormY) * worldSizePx).toFloat()
+                    if (px in 12f..(viewWidthPx.toFloat() - 12f) && py in 54f..(viewHeightPx.toFloat() - 28f)) {
+                        val pinWindText = WeatherFormatter.formatWind(activePin.currentSpeedKmh, windUnit)
+                        val pinLabelText = if (activePin.isResolvingPlaceName) {
+                            "Locating… • $pinWindText"
+                        } else {
+                            "${activePin.locationName} • $pinWindText"
+                        }
+                        val offsetX = (px - with(density) { 80.dp.toPx() })
+                            .coerceIn(with(density) { 8.dp.toPx() }, (viewWidthPx.toFloat() - with(density) { 172.dp.toPx() }).coerceAtLeast(8f))
+                            .roundToInt()
+                        val offsetY = (py - with(density) { 42.dp.toPx() }).roundToInt()
+                        Row(
+                            modifier = Modifier
+                                .offset { IntOffset(offsetX, offsetY) }
+                                .clip(CircleShape)
+                                .background(Color(0xD80A1C33))
+                                .border(0.9.dp, windSpeedColor(activePin.currentSpeedKmh).copy(alpha = 0.85f), CircleShape)
+                                .clickable {
+                                    haptics.tick()
+                                    selectedWindDetail = activePin
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("radar_selected_wind_pin_pill"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = null,
+                                tint = windSpeedColor(activePin.currentSpeedKmh),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = pinLabelText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -777,7 +985,9 @@ fun InteractiveRadarMap(
                 )
                 Text(
                     text = if (selectedLayer == RadarLayer.PRECIPITATION) {
-                        "$cityName • $frameTimeLabel"
+                        "$displayCityName • $frameTimeLabel"
+                    } else if (focusedLocation != null) {
+                        "${focusedLocation.name} • $gridTimeLabel"
                     } else {
                         gridTimeLabel
                     },
@@ -839,6 +1049,7 @@ fun InteractiveRadarMap(
                 IconButton(
                     onClick = {
                         haptics.confirm()
+                        onClearFocusedLocation?.invoke()
                         centerLat = latitude.coerceIn(MIN_MERCATOR_LAT, MAX_MERCATOR_LAT)
                         centerLon = longitude
                         zoomFloat = DEFAULT_ZOOM
@@ -940,7 +1151,7 @@ fun InteractiveRadarMap(
                 }
 
                 AnimatedVisibility(
-                    visible = isCityOffscreen && inspectedPoint == null,
+                    visible = (isCityOffscreen || focusedLocation != null) && inspectedPoint == null,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
@@ -950,6 +1161,7 @@ fun InteractiveRadarMap(
                             .background(Color(0xD80A2540))
                             .clickable {
                                 haptics.confirm()
+                                onClearFocusedLocation?.invoke()
                                 centerLat = latitude.coerceIn(MIN_MERCATOR_LAT, MAX_MERCATOR_LAT)
                                 centerLon = longitude
                                 zoomFloat = DEFAULT_ZOOM

@@ -150,7 +150,7 @@ fun AppleMoonScrollWheel(
                             if (abs(velHoursPerSec) > 3f) {
                                 wheelHours.animateDecay(
                                     initialVelocity = velHoursPerSec,
-                                    animationSpec = exponentialDecay(frictionMultiplier = 2.4f)
+                                    animationSpec = exponentialDecay(frictionMultiplier = 2.1f)
                                 ) {
                                     val curDay = floor(value / 24f).toInt()
                                     val curTick = floor(value / 2f).toInt()
@@ -176,15 +176,41 @@ fun AppleMoonScrollWheel(
             }
             .testTag("moon_scroll_wheel")
     ) {
-        val currentHours = wheelHours.value
-        val activeDayIndex = floor(currentHours / 24f).toInt()
         val majorTickColor = palette.onSkyPrimary
         val minorTickColor = palette.onSkySecondary
         val activeLabelColor = palette.onSkyPrimary
         val inactiveLabelColor = palette.onSkySecondary
         val pointerColor = if (palette.isLightSurface) palette.accent else Color(0xFF38BDF8)
 
+        // Pre-cache measured day headers so fling/scroll frames never re-run text shaping
+        val measuredActiveCache = remember(todayStartMillis, timeZone.id, activeLabelColor) {
+            HashMap<Int, androidx.compose.ui.text.TextLayoutResult>()
+        }
+        val measuredInactiveCache = remember(todayStartMillis, timeZone.id, inactiveLabelColor) {
+            HashMap<Int, androidx.compose.ui.text.TextLayoutResult>()
+        }
+        val activeStyle = remember(activeLabelColor) {
+            TextStyle(
+                color = activeLabelColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.5.sp
+            )
+        }
+        val inactiveStyle = remember(inactiveLabelColor) {
+            TextStyle(
+                color = inactiveLabelColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.5.sp
+            )
+        }
+        val triPath = remember { Path() }
+
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // Read wheelHours strictly inside DrawScope so drag & fling decay cause ZERO recompositions
+            val currentHours = wheelHours.value
+            val activeDayIndex = floor(currentHours / 24f).toInt()
             val w = size.width
             val centerX = w / 2f
             val tickTop = 6.dp.toPx()
@@ -240,21 +266,23 @@ fun AppleMoonScrollWheel(
                     val labelEdgeAlpha = (1f - distFrac.pow(2.4f)).coerceIn(0f, 1f)
                     if (labelEdgeAlpha > 0.04f) {
                         val isActiveDay = (day == activeDayIndex)
-                        val label = formatDayHeader(day)
-                        val baseColor = if (isActiveDay) {
-                            activeLabelColor.copy(alpha = 0.96f * labelEdgeAlpha)
+                        val measured = if (isActiveDay) {
+                            measuredActiveCache.getOrPut(day) {
+                                textMeasurer.measure(formatDayHeader(day), style = activeStyle)
+                            }
                         } else {
-                            inactiveLabelColor.copy(alpha = 0.64f * labelEdgeAlpha)
+                            measuredInactiveCache.getOrPut(day) {
+                                textMeasurer.measure(formatDayHeader(day), style = inactiveStyle)
+                            }
                         }
-                        val style = TextStyle(
-                            color = baseColor,
-                            fontSize = 13.sp,
-                            fontWeight = if (isActiveDay) FontWeight.SemiBold else FontWeight.Medium,
-                            letterSpacing = 0.5.sp
-                        )
-                        val measured = textMeasurer.measure(label, style = style)
+                        val labelAlpha = if (isActiveDay) {
+                            0.96f * labelEdgeAlpha
+                        } else {
+                            0.64f * labelEdgeAlpha
+                        }
                         drawText(
                             textLayoutResult = measured,
+                            color = if (isActiveDay) activeLabelColor.copy(alpha = labelAlpha) else inactiveLabelColor.copy(alpha = labelAlpha),
                             topLeft = Offset(dayMidX - measured.size.width / 2f, labelY)
                         )
                     }
@@ -265,12 +293,11 @@ fun AppleMoonScrollWheel(
             val triHalfW = 7.dp.toPx()
             val triHeight = 11.dp.toPx()
             val triTop = 4.dp.toPx()
-            val triPath = Path().apply {
-                moveTo(centerX - triHalfW, triTop)
-                lineTo(centerX + triHalfW, triTop)
-                lineTo(centerX, triTop + triHeight)
-                close()
-            }
+            triPath.reset()
+            triPath.moveTo(centerX - triHalfW, triTop)
+            triPath.lineTo(centerX + triHalfW, triTop)
+            triPath.lineTo(centerX, triTop + triHeight)
+            triPath.close()
             drawPath(path = triPath, color = pointerColor)
         }
     }

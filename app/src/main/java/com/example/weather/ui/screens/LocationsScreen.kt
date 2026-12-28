@@ -1,8 +1,18 @@
 package com.example.weather.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,20 +32,28 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -44,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -62,10 +81,12 @@ import com.example.weather.ui.components.CityWeatherCardBackdrop
 import com.example.weather.ui.components.GlassActionPill
 import com.example.weather.ui.components.WeatherConditionIcon
 import com.example.weather.ui.components.WeatherGlassCard
+import com.example.weather.ui.components.pressSpringScale
 import com.example.weather.ui.haptics.LocalSkyPulseHaptics
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocationsScreen(
     uiState: WeatherUiState,
@@ -80,6 +101,14 @@ fun LocationsScreen(
     val haptics = LocalSkyPulseHaptics.current
     val prefs = uiState.preferences
     var showCompareMode by remember { mutableStateOf(false) }
+    var isEditing by remember { mutableStateOf(false) }
+    val hasRemovableCities = uiState.savedLocations.size > 1 &&
+        uiState.savedLocations.any { !it.isCurrentLocation }
+
+    LaunchedEffect(hasRemovableCities) {
+        if (!hasRemovableCities) isEditing = false
+    }
+
     val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
             delay(60_000L)
@@ -110,23 +139,46 @@ fun LocationsScreen(
                             color = palette.onSkyPrimary
                         )
                         Text(
-                            text = "${uiState.savedLocations.size} saved cities",
+                            text = if (isEditing) {
+                                "Tap − or swipe left to remove"
+                            } else {
+                                "${uiState.savedLocations.size} saved cities"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.onSkySecondary.copy(alpha = 0.84f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    GlassActionPill(
-                        text = if (showCompareMode) "List" else "Compare",
-                        icon = Icons.Rounded.CompareArrows,
-                        isActive = showCompareMode,
-                        onClick = {
-                            haptics.confirm()
-                            showCompareMode = !showCompareMode
-                        },
-                        modifier = Modifier.testTag("locations_compare_toggle")
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (hasRemovableCities && !showCompareMode) {
+                            GlassActionPill(
+                                text = if (isEditing) "Done" else "Edit",
+                                icon = if (isEditing) Icons.Rounded.Check else Icons.Rounded.Edit,
+                                isActive = isEditing,
+                                onClick = {
+                                    haptics.tick()
+                                    isEditing = !isEditing
+                                },
+                                modifier = Modifier.testTag("locations_edit_toggle")
+                            )
+                        }
+                        if (!isEditing) {
+                            GlassActionPill(
+                                text = if (showCompareMode) "List" else "Compare",
+                                icon = Icons.Rounded.CompareArrows,
+                                isActive = showCompareMode,
+                                onClick = {
+                                    haptics.confirm()
+                                    showCompareMode = !showCompareMode
+                                },
+                                modifier = Modifier.testTag("locations_compare_toggle")
+                            )
+                        }
+                    }
                 }
             }
 
@@ -386,131 +438,197 @@ fun LocationsScreen(
                     Shadow.None
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(cardShape)
-                        .border(
-                            width = if (isSelected) 1.5.dp else 1.1.dp,
-                            brush = borderBrush,
-                            shape = cardShape
-                        )
-                        .clickable {
+                val canDelete = uiState.savedLocations.size > 1 && !loc.isCurrentLocation
+                val cardInteraction = remember(loc.id) { MutableInteractionSource() }
+                val dismissState = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { value ->
+                        if (value == SwipeToDismissBoxValue.EndToStart && canDelete) {
                             haptics.confirm()
-                            onSelectCity(loc.id)
+                            onRemoveCity(loc.id)
+                            true
+                        } else {
+                            false
                         }
-                        .testTag("saved_city_${loc.id}")
-                ) {
-                    if (bundle != null) {
-                        CityWeatherCardBackdrop(
-                            current = bundle.current,
-                            seedKey = loc.id.hashCode(),
-                            modifier = Modifier.matchParentSize()
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(palette.cardBgTop, palette.cardBg)
-                                    )
-                                )
-                        )
                     }
+                )
 
-                    Row(
+                val cardContent: @Composable () -> Unit = {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .pressSpringScale(cardInteraction, pressedScale = if (isEditing) 1f else 0.972f)
+                            .clip(cardShape)
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.1.dp,
+                                brush = borderBrush,
+                                shape = cardShape
+                            )
+                            .clickable(
+                                enabled = !isEditing,
+                                interactionSource = cardInteraction,
+                                indication = androidx.compose.material3.ripple()
                             ) {
-                                if (loc.isCurrentLocation) {
-                                    Icon(
-                                        Icons.Rounded.MyLocation,
-                                        contentDescription = null,
-                                        tint = cardTextPrimary,
-                                        modifier = Modifier.size(15.dp)
+                                haptics.confirm()
+                                onSelectCity(loc.id)
+                            }
+                            .testTag("saved_city_${loc.id}")
+                    ) {
+                        Crossfade(
+                            targetState = bundle?.current,
+                            animationSpec = tween(360),
+                            modifier = Modifier.matchParentSize(),
+                            label = "city_card_sky_fade"
+                        ) { currentForBackdrop ->
+                            if (currentForBackdrop != null) {
+                                CityWeatherCardBackdrop(
+                                    current = currentForBackdrop,
+                                    seedKey = loc.id.hashCode(),
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(palette.cardBgTop, palette.cardBg)
+                                            )
+                                        )
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Leading remove button only in Edit mode — keeps every temperature flush right!
+                            AnimatedVisibility(
+                                visible = isEditing && canDelete,
+                                enter = expandHorizontally(
+                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f)
+                                ) + fadeIn(tween(180)),
+                                exit = shrinkHorizontally(
+                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+                                ) + fadeOut(tween(140))
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.confirm()
+                                            onRemoveCity(loc.id)
+                                        },
+                                        modifier = Modifier.testTag("delete_city_${loc.id}")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xE0EF4444))
+                                                .border(1.dp, Color(0x88FFFFFF), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Remove,
+                                                contentDescription = "Remove ${loc.name}",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (loc.isCurrentLocation) {
+                                        Icon(
+                                            Icons.Rounded.MyLocation,
+                                            contentDescription = null,
+                                            tint = cardTextPrimary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = loc.name,
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            shadow = textShadow
+                                        ),
+                                        color = cardTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x4AFFFFFF))
+                                                .border(0.8.dp, Color(0x99FFFFFF), CircleShape)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "Active",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
                                 }
                                 Text(
-                                    text = loc.name,
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        shadow = textShadow
-                                    ),
-                                    color = cardTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = bundle?.let {
+                                        WeatherFormatter.formatIsoClock(it.current.observationTimeIso, prefs.use24HourTime) +
+                                            " • " + it.current.condition.label
+                                    } ?: loc.subtitle.ifBlank { "Fetching live weather…" },
+                                    style = MaterialTheme.typography.bodySmall.copy(shadow = textShadow),
+                                    color = cardTextSecondary
                                 )
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0x4AFFFFFF))
-                                            .border(0.8.dp, Color(0x99FFFFFF), CircleShape)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                Spacer(Modifier.height(10.dp))
+                                if (bundle != null) {
+                                    val isStale = WeatherFormatter.isDataStale(bundle.fetchedAtMillis, nowMillis)
+                                    val dotColor = if (bundle.isFromCache || isStale) Color(0xFFF59E0B) else Color(0xFF34D399)
+                                    val status = when {
+                                        bundle.isFromCache -> "Cached"
+                                        isStale -> "Stale"
+                                        else -> "Updated"
+                                    }
+                                    val ageStr = WeatherFormatter.formatAgeShort(bundle.fetchedAtMillis, nowMillis)
+                                    Text(
+                                        text = "H:${WeatherFormatter.formatTemp(bundle.current.todayHighC, prefs.tempUnit)}  " +
+                                            "L:${WeatherFormatter.formatTemp(bundle.current.todayLowC, prefs.tempUnit)}  •  " +
+                                            "UV ${bundle.current.uvIndex.roundToInt()}",
+                                        style = MaterialTheme.typography.labelLarge.copy(shadow = textShadow),
+                                        color = cardTextPrimary.copy(alpha = 0.95f)
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor)
+                                        )
                                         Text(
-                                            text = "Active",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.White
+                                            text = "$status $ageStr",
+                                            style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
+                                            color = cardTextMuted
                                         )
                                     }
                                 }
                             }
-                            Text(
-                                text = bundle?.let {
-                                    WeatherFormatter.formatIsoClock(it.current.observationTimeIso, prefs.use24HourTime) +
-                                        " • " + it.current.condition.label
-                                } ?: loc.subtitle.ifBlank { "Fetching live weather…" },
-                                style = MaterialTheme.typography.bodySmall.copy(shadow = textShadow),
-                                color = cardTextSecondary
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            if (bundle != null) {
-                                val isStale = WeatherFormatter.isDataStale(bundle.fetchedAtMillis, nowMillis)
-                                val dotColor = if (bundle.isFromCache || isStale) Color(0xFFF59E0B) else Color(0xFF34D399)
-                                val status = when {
-                                    bundle.isFromCache -> "Cached"
-                                    isStale -> "Stale"
-                                    else -> "Updated"
-                                }
-                                val ageStr = WeatherFormatter.formatAgeShort(bundle.fetchedAtMillis, nowMillis)
-                                Text(
-                                    text = "H:${WeatherFormatter.formatTemp(bundle.current.todayHighC, prefs.tempUnit)}  " +
-                                        "L:${WeatherFormatter.formatTemp(bundle.current.todayLowC, prefs.tempUnit)}  •  " +
-                                        "UV ${bundle.current.uvIndex.roundToInt()}",
-                                    style = MaterialTheme.typography.labelLarge.copy(shadow = textShadow),
-                                    color = cardTextPrimary.copy(alpha = 0.95f)
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(dotColor)
-                                    )
-                                    Text(
-                                        text = "$status $ageStr",
-                                        style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
-                                        color = cardTextMuted
-                                    )
-                                }
-                            }
-                        }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(12.dp))
+
                             Column(horizontalAlignment = Alignment.End) {
                                 if (bundle != null) {
                                     Text(
@@ -532,20 +650,76 @@ fun LocationsScreen(
                                     )
                                 }
                             }
-                            if (uiState.savedLocations.size > 1 && !loc.isCurrentLocation) {
-                                Spacer(Modifier.width(4.dp))
-                                IconButton(
-                                    onClick = { onRemoveCity(loc.id) },
-                                    modifier = Modifier.testTag("delete_city_${loc.id}")
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Remove ${loc.name}",
-                                        tint = cardTextSecondary
+                        }
+                    }
+                }
+
+                if (canDelete) {
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(),
+                        enableDismissFromStartToEnd = false,
+                        enableDismissFromEndToStart = true,
+                        backgroundContent = {
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) 1.12f else 0.88f,
+                                animationSpec = spring(dampingRatio = 0.70f, stiffness = 420f),
+                                label = "swipe_delete_icon_scale"
+                            )
+                            val showDeleteBg = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(cardShape)
+                                    .background(
+                                        if (showDeleteBg) {
+                                            Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    Color(0x99B91C1C),
+                                                    Color(0xE6DC2626)
+                                                )
+                                            )
+                                        } else {
+                                            Brush.horizontalGradient(
+                                                colors = listOf(Color.Transparent, Color.Transparent)
+                                            )
+                                        }
                                     )
+                                    .padding(horizontal = 24.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                if (showDeleteBg) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.scale(iconScale)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove ${loc.name}",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Text(
+                                            text = "Remove",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White
+                                        )
+                                    }
                                 }
                             }
-                        }
+                        },
+                        content = { cardContent() }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                    ) {
+                        cardContent()
                     }
                 }
             }

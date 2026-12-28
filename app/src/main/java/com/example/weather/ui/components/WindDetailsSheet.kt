@@ -1,5 +1,9 @@
 package com.example.weather.ui.components
 
+import android.content.Context
+import android.location.Address
+import android.location.Geocoder
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,7 +63,9 @@ import com.example.weather.model.WeatherFormatter
 import com.example.weather.model.WindUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -74,6 +80,7 @@ data class HourlyWindForecastItem(
 
 data class WindLocationDetail(
     val locationName: String,
+    val subtitle: String? = null,
     val latitude: Double,
     val longitude: Double,
     val isActiveCity: Boolean,
@@ -85,7 +92,9 @@ data class WindLocationDetail(
     val isObserved: Boolean = false,
     val sourceLabel: String = "",
     val isLoadingDetails: Boolean = false,
-    val detailError: String? = null
+    val isResolvingPlaceName: Boolean = false,
+    val detailError: String? = null,
+    val requestId: Long = 0L
 )
 
 object WindPointRepository {
@@ -102,9 +111,75 @@ object WindPointRepository {
     )
 
     private val cache = LinkedHashMap<String, CachedWindPoint>(MAX_ENTRIES, 0.75f, true)
+    private val geocodeCache = LinkedHashMap<String, Pair<String, String>>(MAX_ENTRIES, 0.75f, true)
 
     private fun key(lat: Double, lon: Double): String =
         String.format(Locale.US, "%.2f_%.2f", lat, lon)
+
+    /**
+     * Resolves arbitrary tapped map coordinates to a readable place name and region subtitle
+     * using the device Geocoder with a small in-memory cache. Returns null if unavailable (e.g. open water or offline).
+     */
+    @Suppress("DEPRECATION")
+    suspend fun reverseGeocodeLocation(
+        context: Context,
+        lat: Double,
+        lon: Double
+    ): Pair<String, String>? = withContext(Dispatchers.IO) {
+        val k = key(lat, lon)
+        synchronized(geocodeCache) {
+            geocodeCache[k]?.let { return@withContext it }
+        }
+        if (!Geocoder.isPresent()) return@withContext null
+
+        val address: Address = runCatching {
+            val geocoder = Geocoder(context.applicationContext, Locale.getDefault())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    runCatching {
+                        geocoder.getFromLocation(lat, lon, 1) { results ->
+                            if (cont.isActive) cont.resume(results.firstOrNull())
+                        }
+                    }.onFailure {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            } else {
+                geocoder.getFromLocation(lat, lon, 1)?.firstOrNull()
+            }
+        }.getOrNull() ?: return@withContext null
+
+        fun cleanPart(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            // Skip raw street numbers or pure coordinate-like tokens
+            if (trimmed.all { it.isDigit() || it == '-' || it == '+' || it == '.' || it == ',' || it == ' ' }) return null
+            return trimmed
+        }
+
+        val primary = cleanPart(address.locality)
+            ?: cleanPart(address.subAdminArea)
+            ?: cleanPart(address.adminArea)
+            ?: cleanPart(address.featureName)
+            ?: cleanPart(address.countryName)
+            ?: return@withContext null
+
+        val regionParts = listOfNotNull(
+            cleanPart(address.adminArea),
+            cleanPart(address.countryName)
+        ).filterNot { it.equals(primary, ignoreCase = true) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+
+        val resolved = primary to regionParts.joinToString(", ")
+        synchronized(geocodeCache) {
+            geocodeCache[k] = resolved
+            while (geocodeCache.size > MAX_ENTRIES) {
+                val eldest = geocodeCache.entries.firstOrNull()?.key ?: break
+                geocodeCache.remove(eldest)
+            }
+        }
+        resolved
+    }
 
     suspend fun fetchPointWind(
         locationName: String,
@@ -227,6 +302,7 @@ object WindPointRepository {
         val expectedMax = listOfNotNull(dailyMax, hourlyMax, cur.windSpeedKmh).maxOrNull()
         return WindLocationDetail(
             locationName = bundle.location.name,
+            subtitle = bundle.location.subtitle.takeIf { it.isNotBlank() },
             latitude = bundle.location.latitude,
             longitude = bundle.location.longitude,
             isActiveCity = isActiveCity,
@@ -338,10 +414,19 @@ fun WindDetailsBottomSheet(
                         }
                     }
                     Spacer(Modifier.height(2.dp))
+                    val locationMeta = remember(detail.subtitle, detail.isResolvingPlaceName, coordsLabel) {
+                        when {
+                            detail.isResolvingPlaceName -> "Finding place name… • $coordsLabel"
+                            !detail.subtitle.isNullOrBlank() -> "${detail.subtitle} • $coordsLabel"
+                            else -> coordsLabel
+                        }
+                    }
                     Text(
-                        text = coordsLabel,
+                        text = locationMeta,
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.onSkySecondary.copy(alpha = 0.78f)
+                        color = palette.onSkySecondary.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(
@@ -531,7 +616,12 @@ fun WindDetailsBottomSheet(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x28FBBF24))
+                            .background(if (palette.isLightSurface) Color(0x1F0284C7) else Color(0x2838BDF8))
+                            .border(
+                                0.7.dp,
+                                if (palette.isLightSurface) Color(0x440284C7) else Color(0x5538BDF8),
+                                RoundedCornerShape(8.dp)
+                            )
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -540,7 +630,7 @@ fun WindDetailsBottomSheet(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 9.sp
                             ),
-                            color = if (palette.isLightSurface) Color(0xFFB45309) else Color(0xFFFCD34D)
+                            color = if (palette.isLightSurface) Color(0xFF0369A1) else Color(0xFFBAE6FD)
                         )
                     }
                 }

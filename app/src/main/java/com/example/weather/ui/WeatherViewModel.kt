@@ -494,6 +494,11 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    suspend fun searchRadarLocations(query: String): Result<List<CityLocation>> {
+        if (query.trim().length < 2) return Result.success(emptyList())
+        return repository.searchCities(query)
+    }
+
     fun onSearchQueryChange(query: String) {
         _uiState.update { it.copy(searchQuery = query, searchError = null) }
         searchJob?.cancel()

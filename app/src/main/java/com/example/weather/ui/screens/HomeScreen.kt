@@ -1,14 +1,31 @@
 package com.example.weather.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,16 +66,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -88,6 +114,7 @@ import com.example.weather.ui.components.WeatherConditionIcon
 import com.example.weather.ui.components.WeatherGlassCard
 import com.example.weather.ui.components.WeatherLoadingSkeleton
 import com.example.weather.ui.components.WindCompassDial
+import com.example.weather.ui.components.pressSpringScale
 import com.example.weather.ui.haptics.LocalSkyPulseHaptics
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -110,43 +137,75 @@ fun HomeScreen(
     val bundle = uiState.activeWeather
     val prefs = uiState.preferences
 
+    val viewState = when {
+        uiState.isLoading && bundle == null -> HomeViewState.LOADING
+        bundle == null && uiState.errorMessage != null -> HomeViewState.ERROR
+        bundle != null -> HomeViewState.CONTENT
+        else -> HomeViewState.LOADING
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-        when {
-            uiState.isLoading && bundle == null -> {
-                WeatherLoadingSkeleton(modifier = Modifier.widthIn(max = 720.dp))
-            }
-            bundle == null && uiState.errorMessage != null -> {
-                ErrorStateCard(
-                    message = uiState.errorMessage,
-                    onRetry = onRefresh,
-                    modifier = Modifier
-                        .widthIn(max = 520.dp)
-                        .padding(24.dp)
-                        .align(Alignment.Center)
-                )
-            }
-            bundle != null -> {
-                DashboardContent(
-                    bundle = bundle,
-                    prefs = prefs,
-                    moonSnapshot = uiState.activeMoonSnapshot,
-                    refreshWarningBanner = uiState.refreshWarningBanner,
-                    isRefreshing = uiState.isRefreshing,
-                    isDetectingLocation = uiState.isDetectingLocation,
-                    onRefresh = onRefresh,
-                    onDetectLocation = onDetectLocation,
-                    onSetTempUnit = onSetTempUnit,
-                    onNavigateToForecast = onNavigateToForecast,
-                    onNavigateToLocations = onNavigateToLocations,
-                    onOpenMoonDetail = onOpenMoonDetail
-                )
+        Crossfade(
+            targetState = viewState,
+            animationSpec = tween(320),
+            modifier = Modifier.fillMaxSize(),
+            label = "home_load_crossfade"
+        ) { state ->
+            when (state) {
+                HomeViewState.LOADING -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        WeatherLoadingSkeleton(modifier = Modifier.widthIn(max = 720.dp))
+                    }
+                }
+                HomeViewState.ERROR -> {
+                    val errorMsg = uiState.errorMessage ?: return@Crossfade
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ErrorStateCard(
+                            message = errorMsg,
+                            onRetry = onRefresh,
+                            modifier = Modifier
+                                .widthIn(max = 520.dp)
+                                .padding(24.dp)
+                        )
+                    }
+                }
+                HomeViewState.CONTENT -> {
+                    val activeBundle = bundle ?: return@Crossfade
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        DashboardContent(
+                            bundle = activeBundle,
+                            prefs = prefs,
+                            moonSnapshot = uiState.activeMoonSnapshot,
+                            refreshWarningBanner = uiState.refreshWarningBanner,
+                            isRefreshing = uiState.isRefreshing,
+                            isDetectingLocation = uiState.isDetectingLocation,
+                            onRefresh = onRefresh,
+                            onDetectLocation = onDetectLocation,
+                            onSetTempUnit = onSetTempUnit,
+                            onNavigateToForecast = onNavigateToForecast,
+                            onNavigateToLocations = onNavigateToLocations,
+                            onOpenMoonDetail = onOpenMoonDetail
+                        )
+                    }
+                }
             }
         }
     }
 }
+
+private enum class HomeViewState { LOADING, ERROR, CONTENT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -198,12 +257,50 @@ private fun DashboardContent(
         "$parsed • $timePart"
     }
 
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val heroParallaxSpanPx = with(density) { 210.dp.toPx() }
+
+    val heroScrollProgress by remember(heroParallaxSpanPx) {
+        derivedStateOf {
+            when {
+                listState.firstVisibleItemIndex >= 2 -> 1f
+                listState.firstVisibleItemIndex == 1 -> {
+                    (listState.firstVisibleItemScrollOffset / heroParallaxSpanPx).coerceIn(0f, 1f)
+                }
+                else -> {
+                    ((listState.firstVisibleItemScrollOffset * 0.45f) / heroParallaxSpanPx).coerceIn(0f, 1f)
+                }
+            }
+        }
+    }
+    val heroRawScrollPx by remember {
+        derivedStateOf {
+            when {
+                listState.firstVisibleItemIndex >= 2 -> heroParallaxSpanPx
+                listState.firstVisibleItemIndex == 1 -> listState.firstVisibleItemScrollOffset.toFloat()
+                else -> listState.firstVisibleItemScrollOffset * 0.35f
+            }
+        }
+    }
+    val showCompactHeader by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex >= 2 ||
+                (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > heroParallaxSpanPx * 0.52f)
+        }
+    }
+
+    val tempDisplayInt = WeatherFormatter.convertTempNumber(cur.temperatureC, prefs.tempUnit).roundToInt()
+
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize()
     ) {
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .widthIn(max = 820.dp)
@@ -218,6 +315,7 @@ private fun DashboardContent(
     ) {
         // 1. Top utility bar: GPS pill + Last updated + Refresh
         item {
+            val switcherInteraction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -225,10 +323,15 @@ private fun DashboardContent(
             ) {
                 Row(
                     modifier = Modifier
+                        .pressSpringScale(switcherInteraction, pressedScale = 0.94f)
                         .clip(CircleShape)
                         .background(palette.chipBg)
                         .border(0.9.dp, palette.cardBorder, CircleShape)
-                        .clickable(onClick = onNavigateToLocations)
+                        .clickable(
+                            interactionSource = switcherInteraction,
+                            indication = androidx.compose.material3.ripple(),
+                            onClick = onNavigateToLocations
+                        )
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                         .testTag("home_city_switcher"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -252,64 +355,102 @@ private fun DashboardContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((-6).dp)
                 ) {
-                    // Compact Quick °F | °C Toggle Pill
+                    // Compact Quick °F | °C Toggle Pill with spring-sliding active thumb
                     val unitPillShape = RoundedCornerShape(18.dp)
-                    Row(
+                    val isF = prefs.tempUnit == TempUnit.FAHRENHEIT
+                    val thumbPos by animateFloatAsState(
+                        targetValue = if (isF) 0f else 1f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                        label = "unit_toggle_slide"
+                    )
+                    var unitPillWidthPx by remember { mutableIntStateOf(0) }
+                    val halfWidthDp = with(density) { (unitPillWidthPx / 2f).toDp() }
+                    val textColorF by animateColorAsState(
+                        targetValue = if (isF) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.72f),
+                        animationSpec = tween(200),
+                        label = "unit_f_color"
+                    )
+                    val textColorC by animateColorAsState(
+                        targetValue = if (!isF) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.72f),
+                        animationSpec = tween(200),
+                        label = "unit_c_color"
+                    )
+
+                    Box(
                         modifier = Modifier
                             .padding(end = 7.dp)
                             .clip(unitPillShape)
                             .background(palette.chipBg)
                             .border(0.8.dp, palette.cardBorder, unitPillShape)
-                            .padding(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(2.dp)
+                            .onSizeChanged { unitPillWidthPx = it.width }
                     ) {
-                        val isF = prefs.tempUnit == TempUnit.FAHRENHEIT
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (isF) palette.chipActiveBg else Color.Transparent)
-                                .clickable {
-                                    haptics.confirm()
-                                    onSetTempUnit(TempUnit.FAHRENHEIT)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                .testTag("home_temp_unit_f")
-                        ) {
-                            Text(
-                                text = "°F",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (isF) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (isF) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.72f)
-                            )
+                        if (unitPillWidthPx > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer {
+                                        translationX = thumbPos * (unitPillWidthPx / 2f)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(halfWidthDp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(palette.chipActiveBg)
+                                )
+                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (!isF) palette.chipActiveBg else Color.Transparent)
-                                .clickable {
-                                    haptics.confirm()
-                                    onSetTempUnit(TempUnit.CELSIUS)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                .testTag("home_temp_unit_c")
-                        ) {
-                            Text(
-                                text = "°C",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (!isF) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (!isF) palette.onSkyPrimary else palette.onSkySecondary.copy(alpha = 0.72f)
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptics.confirm()
+                                        onSetTempUnit(TempUnit.FAHRENHEIT)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("home_temp_unit_f")
+                            ) {
+                                Text(
+                                    text = "°F",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isF) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = textColorF
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptics.confirm()
+                                        onSetTempUnit(TempUnit.CELSIUS)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("home_temp_unit_c")
+                            ) {
+                                Text(
+                                    text = "°C",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (!isF) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = textColorC
+                                )
+                            }
                         }
                     }
 
+                    val gpsInteraction = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onDetectLocation,
+                        interactionSource = gpsInteraction,
                         modifier = Modifier.testTag("home_gps_button")
                     ) {
                         Box(
                             modifier = Modifier
+                                .pressSpringScale(gpsInteraction, pressedScale = 0.88f)
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .background(palette.chipBg)
@@ -332,12 +473,15 @@ private fun DashboardContent(
                             }
                         }
                     }
+                    val refreshInteraction = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onRefresh,
+                        interactionSource = refreshInteraction,
                         modifier = Modifier.testTag("home_refresh_button")
                     ) {
                         Box(
                             modifier = Modifier
+                                .pressSpringScale(refreshInteraction, pressedScale = 0.88f)
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .background(palette.chipBg)
@@ -364,30 +508,47 @@ private fun DashboardContent(
             }
         }
 
-        // 2. Hero Apple Weather Temperature Section
+        // 2. Hero Apple Weather Temperature Section — GPU parallax + rolling digits
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = heroScrollProgress
+                        translationY = heroRawScrollPx * 0.28f
+                        val scale = 1f - (p * 0.14f)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = (1f - p * 1.18f).coerceIn(0f, 1f)
+                    }
                     .padding(top = 4.dp, bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (bundle.location.isCurrentLocation) {
-                        Icon(
-                            Icons.Rounded.MyLocation,
-                            contentDescription = "GPS Location",
-                            tint = palette.onSkyPrimary,
-                            modifier = Modifier.size(16.dp)
+                AnimatedContent(
+                    targetState = bundle.location.id to bundle.location.name,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 4 }) togetherWith
+                            (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 4 })
+                    },
+                    label = "hero_city_name"
+                ) { (_, cityName) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (bundle.location.isCurrentLocation) {
+                            Icon(
+                                Icons.Rounded.MyLocation,
+                                contentDescription = "GPS Location",
+                                tint = palette.onSkyPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Text(
+                            text = cityName,
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = palette.onSkyPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = bundle.location.name,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = palette.onSkyPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
                 if (bundle.location.subtitle.isNotBlank()) {
@@ -400,31 +561,60 @@ private fun DashboardContent(
 
                 Spacer(Modifier.height(4.dp))
 
-                Text(
-                    text = WeatherFormatter.formatTemp(cur.temperatureC, prefs.tempUnit),
-                    style = MaterialTheme.typography.displayLarge,
-                    color = palette.onSkyPrimary,
-                    modifier = Modifier.testTag("hero_temperature")
-                )
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WeatherConditionIcon(cur.condition, cur.isDay, size = 24.dp, windSpeedKmh = cur.windSpeedKmh)
+                AnimatedContent(
+                    targetState = tempDisplayInt,
+                    transitionSpec = {
+                        if (targetState > initialState) {
+                            (slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(240))) togetherWith
+                                (slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(180)))
+                        } else {
+                            (slideInVertically(tween(300, easing = FastOutSlowInEasing)) { -it / 3 } + fadeIn(tween(240))) togetherWith
+                                (slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 3 } + fadeOut(tween(180)))
+                        }
+                    },
+                    label = "hero_temp_roll"
+                ) { tempVal ->
                     Text(
-                        text = cur.condition.label,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.onSkyPrimary
+                        text = "$tempVal°",
+                        style = MaterialTheme.typography.displayLarge,
+                        color = palette.onSkyPrimary,
+                        modifier = Modifier.testTag("hero_temperature")
                     )
+                }
+
+                AnimatedContent(
+                    targetState = Triple(cur.condition, cur.isDay, cur.condition.label),
+                    transitionSpec = {
+                        (scaleIn(tween(260, easing = FastOutSlowInEasing), initialScale = 0.86f) + fadeIn(tween(240))) togetherWith
+                            (scaleOut(tween(180), targetScale = 0.90f) + fadeOut(tween(160)))
+                    },
+                    label = "hero_condition_swap"
+                ) { (cond, isDay, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WeatherConditionIcon(cond, isDay, size = 24.dp, windSpeedKmh = cur.windSpeedKmh)
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.onSkyPrimary
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(4.dp))
 
-                Text(
-                    text = "H:${WeatherFormatter.formatTemp(cur.todayHighC, prefs.tempUnit)}   " +
+                AnimatedContent(
+                    targetState = "H:${WeatherFormatter.formatTemp(cur.todayHighC, prefs.tempUnit)}   " +
                         "L:${WeatherFormatter.formatTemp(cur.todayLowC, prefs.tempUnit)}   •   " +
                         "Feels like ${WeatherFormatter.formatTemp(cur.feelsLikeC, prefs.tempUnit)}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.onSkySecondary
-                )
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                    label = "hero_hl_fade"
+                ) { hlText ->
+                    Text(
+                        text = hlText,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.onSkySecondary
+                    )
+                }
 
                 Spacer(Modifier.height(3.dp))
 
@@ -957,6 +1147,96 @@ private fun DashboardContent(
                 onOpenMoonDetail = onOpenMoonDetail
             )
         }
+    }
+
+    // Compact Sticky Glass Header — glides in smoothly when hero scrolls out of view
+    AnimatedVisibility(
+        visible = showCompactHeader,
+        enter = fadeIn(tween(220)) + slideInVertically(
+            spring(dampingRatio = 0.80f, stiffness = 420f)
+        ) { -it / 2 },
+        exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 },
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 520.dp)
+    ) {
+        val headerInteraction = remember { MutableInteractionSource() }
+        val isGlassStyle = palette.style == com.example.ui.theme.ResolvedThemeStyle.LIQUID_GLASS
+        Row(
+            modifier = Modifier
+                .pressSpringScale(headerInteraction, pressedScale = 0.96f)
+                .clip(CircleShape)
+                .background(
+                    if (isGlassStyle) {
+                        Brush.linearGradient(
+                            colors = listOf(Color(0x5A0A1A30), Color(0x460D213B))
+                        )
+                    } else {
+                        Brush.verticalGradient(listOf(palette.navBarBg, palette.navBarBg))
+                    }
+                )
+                .border(
+                    width = 0.95.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            if (isGlassStyle) Color(0x99FFFFFF) else palette.cardBorder,
+                            if (isGlassStyle) Color(0x30FFFFFF) else palette.cardBorderSecondary,
+                            if (isGlassStyle) Color(0x66FFFFFF) else palette.cardBorder
+                        )
+                    ),
+                    shape = CircleShape
+                )
+                .clickable(
+                    interactionSource = headerInteraction,
+                    indication = androidx.compose.material3.ripple()
+                ) {
+                    haptics.tick()
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                    }
+                }
+                .padding(horizontal = 16.dp, vertical = 9.dp)
+                .testTag("home_compact_sticky_header"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (bundle.location.isCurrentLocation) {
+                Icon(
+                    imageVector = Icons.Rounded.MyLocation,
+                    contentDescription = null,
+                    tint = if (isGlassStyle) Color.White else palette.onSkyPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = bundle.location.name,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (isGlassStyle) Color.White else palette.onSkyPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "•",
+                style = MaterialTheme.typography.labelMedium,
+                color = (if (isGlassStyle) Color.White else palette.onSkySecondary).copy(alpha = 0.55f)
+            )
+            WeatherConditionIcon(cur.condition, cur.isDay, size = 18.dp, windSpeedKmh = cur.windSpeedKmh)
+            AnimatedContent(
+                targetState = tempDisplayInt,
+                transitionSpec = {
+                    fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                },
+                label = "sticky_temp_fade"
+            ) { t ->
+                Text(
+                    text = "$t°",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (isGlassStyle) Color.White else palette.onSkyPrimary
+                )
+            }
+        }
+    }
     }
     }
 

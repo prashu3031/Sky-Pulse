@@ -6,6 +6,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,35 +22,53 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalContentBottomPadding
 import com.example.ui.theme.LocalSkyPalette
 import com.example.weather.astronomy.LunarAstronomyEngine
+import com.example.weather.model.CityLocation
 import com.example.weather.model.RadarLayer
 import com.example.weather.model.WeatherFormatter
 import com.example.weather.ui.WeatherUiState
@@ -58,6 +77,8 @@ import com.example.weather.ui.components.GlassCircleIconButton
 import com.example.weather.ui.components.InteractiveRadarMap
 import com.example.weather.ui.components.WeatherGlassCard
 import com.example.weather.ui.haptics.LocalSkyPulseHaptics
+import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -66,22 +87,57 @@ fun RadarScreen(
     onSelectLayer: (RadarLayer) -> Unit,
     onFrameIndexChange: (Int) -> Unit,
     onReloadRadar: () -> Unit,
+    onDetectLocation: () -> Unit = {},
+    onSearchLocations: (suspend (String) -> Result<List<CityLocation>>)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSkyPalette.current
     val haptics = LocalSkyPulseHaptics.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val loc = uiState.activeLocation
     val bundle = uiState.activeWeather
     val prefs = uiState.preferences
     val bottomClearance = LocalContentBottomPadding.current
     var isTelemetryExpanded by remember { mutableStateOf(false) }
 
+    var searchQuery by remember { mutableStateOf("") }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchResults by remember { mutableStateOf<List<CityLocation>>(emptyList()) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var focusedLocation by remember { mutableStateOf<CityLocation?>(null) }
+    var focusedRequestToken by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(searchQuery, onSearchLocations) {
+        val provider = onSearchLocations ?: return@LaunchedEffect
+        val trimmed = searchQuery.trim()
+        searchError = null
+        if (trimmed.length < 2) {
+            searchResults = emptyList()
+            isSearching = false
+            return@LaunchedEffect
+        }
+        delay(320)
+        isSearching = true
+        provider(trimmed).fold(
+            onSuccess = { results ->
+                searchResults = results.take(6)
+                isSearching = false
+                searchError = null
+            },
+            onFailure = {
+                searchResults = emptyList()
+                isSearching = false
+                searchError = "Couldn't search locations right now."
+            }
+        )
+    }
+
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
         // Dominates the screen adaptively while keeping controls & telemetry accessible via scroll
-        val responsiveMapHeight = (maxHeight * 0.56f).coerceIn(380.dp, 620.dp)
+        val responsiveMapHeight = (maxHeight * 0.54f).coerceIn(360.dp, 600.dp)
 
         LazyColumn(
             modifier = Modifier
@@ -108,7 +164,9 @@ fun RadarScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = loc?.name ?: "Active Location",
+                            text = focusedLocation?.let { "${it.name} • Exploring" }
+                                ?: loc?.name
+                                ?: "Active Location",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.onSkySecondary.copy(alpha = 0.84f),
                             maxLines = 1,
@@ -153,6 +211,190 @@ fun RadarScreen(
                 }
             }
 
+            // Frosted glass location search + GPS detect row so users can check wind anywhere instantly
+            if (onSearchLocations != null) {
+                item {
+                    val searchBorderFocused = if (!palette.isLightSurface) {
+                        Color(0xCCFFFFFF)
+                    } else {
+                        palette.accent
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("radar_location_search_input"),
+                                placeholder = {
+                                    Text(
+                                        text = if (uiState.selectedRadarLayer == RadarLayer.WIND) {
+                                            "Search city for wind…"
+                                        } else {
+                                            "Search any location…"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.onSkySecondary.copy(alpha = 0.74f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = palette.onSkyPrimary.copy(alpha = 0.86f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (isSearching) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = palette.onSkyPrimary,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = {
+                                                searchQuery = ""
+                                                searchResults = emptyList()
+                                                searchError = null
+                                            },
+                                            modifier = Modifier.testTag("radar_search_clear")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Clear search",
+                                                tint = palette.onSkySecondary
+                                            )
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        val top = searchResults.firstOrNull()
+                                        if (top != null) {
+                                            haptics.confirm()
+                                            focusedLocation = top
+                                            focusedRequestToken++
+                                            searchQuery = ""
+                                            searchResults = emptyList()
+                                            keyboardController?.hide()
+                                        }
+                                    }
+                                ),
+                                shape = CircleShape,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = palette.onSkyPrimary,
+                                    unfocusedTextColor = palette.onSkyPrimary,
+                                    focusedContainerColor = palette.chipActiveBg.copy(alpha = if (palette.isLightSurface) 0.90f else 0.34f),
+                                    unfocusedContainerColor = palette.cardBg,
+                                    focusedBorderColor = searchBorderFocused,
+                                    unfocusedBorderColor = palette.cardBorder,
+                                    cursorColor = palette.onSkyPrimary
+                                )
+                            )
+                            GlassCircleIconButton(
+                                onClick = {
+                                    haptics.confirm()
+                                    focusedLocation = null
+                                    searchQuery = ""
+                                    searchResults = emptyList()
+                                    keyboardController?.hide()
+                                    onDetectLocation()
+                                },
+                                icon = Icons.Rounded.MyLocation,
+                                contentDescription = "Detect my current location",
+                                isLoading = uiState.isDetectingLocation,
+                                modifier = Modifier.testTag("radar_detect_gps_button")
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = searchResults.isNotEmpty() || searchError != null,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            WeatherGlassCard(
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                if (searchError != null && searchResults.isEmpty()) {
+                                    Text(
+                                        text = searchError!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.onSkySecondary.copy(alpha = 0.85f),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        searchResults.forEachIndexed { idx, result ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable {
+                                                        haptics.confirm()
+                                                        focusedLocation = result
+                                                        focusedRequestToken++
+                                                        searchQuery = ""
+                                                        searchResults = emptyList()
+                                                        keyboardController?.hide()
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 9.dp)
+                                                    .testTag("radar_search_result_$idx"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LocationOn,
+                                                    contentDescription = null,
+                                                    tint = palette.onSkyPrimary.copy(alpha = 0.82f),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = result.name,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = palette.onSkyPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = result.subtitle.ifBlank {
+                                                            String.format(Locale.US, "%.2f, %.2f", result.latitude, result.longitude)
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = palette.onSkySecondary.copy(alpha = 0.78f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            if (idx < searchResults.lastIndex) {
+                                                HorizontalDivider(color = palette.divider)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Dominant interactive radar map inside the exact same 24.dp Liquid Glass card as Home
             item {
                 val activeTz = loc?.let {
@@ -182,7 +424,10 @@ fun RadarScreen(
                         mapHeight = responsiveMapHeight,
                         compactControls = false,
                         activeWeather = bundle,
-                        savedLocationsWeather = uiState.weatherByLocationId
+                        savedLocationsWeather = uiState.weatherByLocationId,
+                        focusedLocation = focusedLocation,
+                        focusedRequestToken = focusedRequestToken,
+                        onClearFocusedLocation = { focusedLocation = null }
                     )
                     if (uiState.radarError != null) {
                         Spacer(Modifier.height(6.dp))

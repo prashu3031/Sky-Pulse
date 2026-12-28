@@ -1,6 +1,13 @@
 package com.example.weather.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ShowChart
@@ -51,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -317,15 +324,30 @@ fun ForecastScreen(
                                         color = palette.onSkyPrimary,
                                         modifier = Modifier.width(34.dp)
                                     )
+                                    val chevronRotation by animateFloatAsState(
+                                        targetValue = if (isExpanded) 180f else 0f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                                        label = "forecast_chevron_rotation"
+                                    )
                                     Icon(
-                                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        imageVector = Icons.Rounded.ExpandMore,
                                         contentDescription = if (isExpanded) "Collapse day details" else "Expand day details",
                                         tint = palette.onSkySecondary.copy(alpha = 0.75f),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .graphicsLayer { rotationZ = chevronRotation }
                                     )
                                 }
 
-                                AnimatedVisibility(visible = isExpanded) {
+                                AnimatedVisibility(
+                                    visible = isExpanded,
+                                    enter = expandVertically(
+                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
+                                    ) + fadeIn(animationSpec = tween(220)),
+                                    exit = shrinkVertically(
+                                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
+                                    ) + fadeOut(animationSpec = tween(170))
+                                ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
