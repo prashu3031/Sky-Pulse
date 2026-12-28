@@ -1,0 +1,141 @@
+name: Build Signed Release AAB
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-aab:
+    name: Build Signed Release AAB
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Play Store signing secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          MISSING=""
+          [ -z "${RELEASE_KEYSTORE_BASE64}" ] && MISSING="${MISSING} RELEASE_KEYSTORE_BASE64"
+          [ -z "${STORE_PASSWORD}" ] && MISSING="${MISSING} STORE_PASSWORD"
+          [ -z "${KEY_PASSWORD}" ] && MISSING="${MISSING} KEY_PASSWORD"
+
+          if [ -n "${MISSING}" ]; then
+            {
+              echo "### Missing Signing Secrets"
+              echo "Cannot build a Play Store-signed AAB because these repository secrets are missing:"
+              for s in ${MISSING}; do
+                echo "- \`${s}\`"
+              done
+              echo ""
+              echo "Add them under **Settings → Secrets and variables → Actions → New repository secret**:"
+              echo "- \`RELEASE_KEYSTORE_BASE64\`: base64-encoded upload keystore (\`.jks\`) containing key alias \`upload\`"
+              echo "- \`STORE_PASSWORD\`: keystore password"
+              echo "- \`KEY_PASSWORD\`: password for the \`upload\` key"
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::error::Missing required GitHub Secrets:${MISSING}. Refusing to produce an unsigned/test-signed AAB for Play Store upload."
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK & accept licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "${GITHUB_ENV}"
+          SDKMANAGER="$(ls -d "${SDK_DIR}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n1)"
+          if [ -z "${SDKMANAGER}" ]; then
+            echo "::error::Could not find sdkmanager under ${SDK_DIR}"
+            exit 1
+          fi
+          yes | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+          "${SDKMANAGER}" "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
+          "${SDKMANAGER}" "platforms;android-36.1" || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Decode & verify upload keystore
+        id: keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 --decode > "${KEYSTORE_FILE}"
+          if ! keytool -list -keystore "${KEYSTORE_FILE}" -storepass "${STORE_PASSWORD}" -alias upload > /dev/null 2>&1; then
+            echo "::error::Upload keystore could not be opened or does not contain key alias 'upload' (required by app/build.gradle.kts)."
+            exit 1
+          fi
+          SHA256="$(keytool -list -v -keystore "${KEYSTORE_FILE}" -storepass "${STORE_PASSWORD}" -alias upload | grep 'SHA256:' | head -n1 | sed 's/.*SHA256:[[:space:]]*//')"
+          echo "keystore_path=${KEYSTORE_FILE}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${SHA256}" >> "${GITHUB_OUTPUT}"
+
+      - name: Ensure .env file exists
+        run: |
+          if [ ! -f ".env" ] && [ -f ".env.example" ]; then
+            cp .env.example .env
+          fi
+
+      - name: Build Signed Release AAB
+        env:
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:bundleRelease --stacktrace
+
+      - name: Verify AAB signature
+        run: |
+          AAB_PATH="$(ls app/build/outputs/bundle/release/*.aab | head -n1)"
+          jarsigner -verify -verbose -certs "${AAB_PATH}" > /dev/null
+          echo "Verified signed bundle: ${AAB_PATH}"
+
+      - name: Write release summary
+        env:
+          SHA256: ${{ steps.keystore.outputs.sha256 }}
+        run: |
+          AAB_FILE="$(basename "$(ls app/build/outputs/bundle/release/*.aab | head -n1)")"
+          {
+            echo "### Signed Release AAB Ready for Google Play"
+            echo "- **Application ID:** \`com.aistudio.skypulse.qxwvmn\`"
+            echo "- **Artifact:** \`${AAB_FILE}\`"
+            echo "- **Key Alias:** \`upload\`"
+            echo "- **Signing SHA-256:** \`${SHA256}\`"
+            echo ""
+            echo "Download \`skypulse-signed-release-aab\` below and upload the \`.aab\` file directly to **Google Play Console**."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload Signed Release AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skypulse-signed-release-aab
+          path: app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach AAB to GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/build/outputs/bundle/release/*.aab
+          generate_release_notes: true
+
+      - name: Clean up upload keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/my-upload-key.jks"
